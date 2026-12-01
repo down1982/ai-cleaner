@@ -22,14 +22,17 @@ RUNTIME = {
     "pyexpat.pyd", "select.pyd", "unicodedata.pyd", "vcruntime140.dll", "vcruntime140_1.dll", "zlib1.dll",
     "_asyncio.pyd", "_multiprocessing.pyd", "_overlapped.pyd", "_queue.pyd",
     "_bz2.pyd", "_ctypes.pyd", "_decimal.pyd", "_hashlib.pyd", "_lzma.pyd", "_socket.pyd",
-    "_ssl.pyd", "_tkinter.pyd", "_uuid.pyd", "_wmi.pyd", "_zstd.pyd", "tcl86t.dll", "tk86t.dll",
+    "_ssl.pyd", "_tkinter.pyd", "_uuid.pyd", "_wmi.pyd", "_zstd.pyd",
 }
 REQUIRED = {EXE, GUI, "_internal/base_library.zip", "_internal/python314.dll", "_internal/_ctypes.pyd",
-            "_internal/_tkinter.pyd", "_internal/tcl86t.dll", "_internal/tk86t.dll",
-            "_internal/_tcl_data/init.tcl", "_internal/_tk_data/tk.tcl"}
+            "_internal/_tkinter.pyd"}
 DOCS = {"README.md", "LICENSE", "LICENSE-Python.txt", "LICENSE-PyInstaller.txt",
         "LICENSE-Tcl.txt", "LICENSE-Tk.txt"}
 ALLOWED = {EXE, GUI, *DOCS, *(f"_internal/{name}" for name in RUNTIME)}
+TCL8 = {"_internal/tcl86t.dll", "_internal/tk86t.dll",
+        "_internal/_tcl_data/init.tcl", "_internal/_tk_data/tk.tcl"}
+TCL9 = {"_internal/tcl90.dll", "_internal/tcl9tk90.dll", "_internal/libtommath.dll"}
+TCL9_NOTICE = "LICENSE-LibTomMath.txt"
 
 
 def tcl_resource(name):
@@ -49,8 +52,19 @@ def tcl_resource(name):
 
 def inspect_names(names, packaged):
     actual = {name.lower() for name in names}
-    allowed = {name.lower() for name in ALLOWED} | {name for name in actual if tcl_resource(name)}
-    required = {name.lower() for name in (REQUIRED | DOCS if packaged else REQUIRED)}
+    allowed = {name.lower() for name in ALLOWED}
+    required = {name.lower() for name in REQUIRED}
+    if packaged:
+        required |= {name.lower() for name in DOCS}
+    if actual & TCL9:
+        # Current CPython Tcl/Tk 9 DLLs embed their script libraries.
+        required |= TCL9
+        allowed |= TCL9 | {TCL9_NOTICE.lower()}
+        if packaged:
+            required.add(TCL9_NOTICE.lower())
+    else:
+        required |= TCL8
+        allowed |= TCL8 | {name for name in actual if tcl_resource(name)}
     if len(actual) != len(names) or not required <= actual <= allowed:
         raise SystemExit(f"发布包清单不符。缺少 {required - actual}，存在额外条目 {actual - allowed}")
 
@@ -114,8 +128,10 @@ def build(output):
             "LICENSE-Python.txt": Path(sys.base_prefix) / "LICENSE.txt",
             "LICENSE-PyInstaller.txt": installer.locate_file(installer_notice),
             "LICENSE-Tcl.txt": ROOT / "scripts" / "LICENSE-Tcl.txt",
-            "LICENSE-Tk.txt": Path(tcltk_info.tk_data_dir) / "license.terms",
+            "LICENSE-Tk.txt": ROOT / "scripts" / "LICENSE-Tk.txt",
         }
+        if TCL9 <= runtime_files.keys():
+            docs[TCL9_NOTICE] = ROOT / "scripts" / TCL9_NOTICE
         with zipfile.ZipFile(release_path, "w", zipfile.ZIP_DEFLATED) as release:
             for name, path in sorted({**runtime_files, **docs}.items()):
                 release.write(path, f"{BUNDLE}/{name}")
