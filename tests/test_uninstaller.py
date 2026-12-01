@@ -111,7 +111,9 @@ class LaunchTests(unittest.TestCase):
 class ResidueTests(unittest.TestCase):
     def test_desktop_estimate_is_read_only_and_shared_locations_are_skipped(self):
         with TemporaryDirectory(prefix="ai-cleaner-desktop-") as name:
-            root = Path(name)
+            # The runner may spell TEMP with an 8.3 alias. Use the full spelling
+            # required for a desktop path provided by an installation record.
+            root = Path(name).resolve(strict=True)
             folder = root / "Synthetic"
             folder.mkdir()
             leftover = folder / "leftover.bin"

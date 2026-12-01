@@ -151,7 +151,7 @@ Import-Module -Name (Join-Path $PSHOME 'Modules\Appx\Appx.psd1')
 """
 APPX_LIST = """
 $rows = @(Appx\\Get-AppxPackage -PackageTypeFilter Main,Bundle |
-    Select-Object Name,Publisher,Version,PackageFamilyName,PackageFullName,
+    Select-Object Name,Publisher,PackageFamilyName,PackageFullName,
                   NonRemovable,IsFramework,IsResourcePackage,IsBundle,IsDevelopmentMode,PartiallyStaged)
 Microsoft.PowerShell.Utility\\ConvertTo-Json -Compress -InputObject $rows
 """

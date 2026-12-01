@@ -43,7 +43,7 @@ def tcl_resource(name):
                for part in parts[2:]):
         return False
     if parts[2] == "tzdata" and parts[1] == "_tcl_data":
-        return len(parts) >= 4
+        return len(parts) >= 4 and all(re.fullmatch(r"[a-z0-9_+-]+", part) for part in parts[3:])
     return parts[-1].endswith((".tcl", ".enc", ".msg", ".tm", ".gif", ".eps", ".terms"))
 
 
