@@ -152,7 +152,7 @@ Import-Module -Name (Join-Path $PSHOME 'Modules\Appx\Appx.psd1')
 APPX_LIST = """
 $rows = @(Appx\\Get-AppxPackage -PackageTypeFilter Main,Bundle |
     Select-Object Name,Publisher,PackageFamilyName,PackageFullName,
-                  NonRemovable,IsFramework,IsResourcePackage,IsBundle,IsDevelopmentMode,PartiallyStaged)
+                  NonRemovable,IsFramework,IsResourcePackage,IsBundle,IsDevelopmentMode,IsPartiallyStaged)
 Microsoft.PowerShell.Utility\\ConvertTo-Json -Compress -InputObject $rows
 """
 APPX_REMOVE = """
@@ -196,7 +196,7 @@ def package_rows(rows):
         family, full_name = row["PackageFamilyName"], row["PackageFullName"]
         product = package_product(family)
         safe = len(targets) == 1 and all(row.get(flag) is False for flag in
-                                         ("NonRemovable", "IsDevelopmentMode", "PartiallyStaged"))
+                                         ("NonRemovable", "IsDevelopmentMode", "IsPartiallyStaged"))
         name = product.label if product.key != "msix" else label(row["Name"])
         apps.append(App(("msix", key), name, label(row["Publisher"]), full_name.split("_")[1], "MSIX",
                         family=family, full_name=full_name, protected=not safe))

@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 
 from . import VERSION, windows
 from .catalog import PRODUCTS
-from .uninstall import Uninstaller
+from .uninstall import RESTART_MESSAGE, Uninstaller
 
 BACKGROUND = "#edf2f0"
 PAPER = "#ffffff"
@@ -35,6 +35,7 @@ class Window:
         self.root, self.service, self.dialogs = root, service, dialogs
         self.queue = queue.Queue()
         self.busy = False
+        self.backup_refresh_pending = False
         self.apps = {}
         self.visible_apps = {}
         self.sort_column, self.descending = "name", False
@@ -235,7 +236,8 @@ class Window:
         if self.busy:
             return
         self.set_busy(True)
-        self.status.set(message)
+        if message:
+            self.status.set(message)
 
         def run():
             try:
@@ -258,6 +260,10 @@ class Window:
         else:
             self.status.set("操作未完成。")
             self.dialogs.showerror("操作未完成", value, parent=self.root)
+        if not self.busy and self.backup_refresh_pending:
+            self.backup_refresh_pending = False
+            if self.tabs.select() == str(self.backup_tab):
+                self.load_backups(preserve_status=True)
 
     def close(self):
         if self.busy:
@@ -270,8 +276,10 @@ class Window:
         self.search_entry.focus_set()
 
     def tab_changed(self, _):
-        if self.tabs.select() == str(self.backup_tab) and not self.busy:
+        if self.tabs.select() == str(self.backup_tab):
             self.load_backups()
+        else:
+            self.backup_refresh_pending = False
 
     def refresh_current(self):
         page = self.tabs.select()
@@ -287,24 +295,39 @@ class Window:
 
         def read():
             snapshot = self.service.snapshot()
-            notice = ""
-            removed = False
-            if last_app and state in {"pending", "external"}:
+            notices = list(snapshot.issues)
+            candidates, records = {}, {}
+            if last_app and state in {"pending", "external", "restart"}:
+                candidates[last_app.key] = last_app
+            try:
+                for name, app in self.service.pending_restarts():
+                    candidates.setdefault(app.key, app)
+                    records.setdefault(app.key, []).append(name)
+            except (OSError, windows.Unsafe) as error:
+                notices.append(f"暂时无法读取重启后的复核记录。{error}")
+            needs_restart = False
+            for key, app in candidates.items():
                 try:
-                    removed = not self.service.registration_present(last_app)
+                    if not self.service.registration_present(app):
+                        return snapshot, (app, records.get(key, ())), notices
                 except (OSError, windows.Unsafe) as error:
-                    notice = f"暂时无法复核卸载状态。{error}"
-            return snapshot, removed, notice
+                    notices.append(f"暂时无法复核 {app.name} 的卸载状态。{error}")
+                needs_restart = needs_restart or key in records or (app is last_app and state == "restart")
+            if needs_restart and not prefix.startswith(RESTART_MESSAGE):
+                notices.append(RESTART_MESSAGE)
+            return snapshot, None, notices
 
         def show(data):
-            snapshot, removed, check_notice = data
+            snapshot, removed, notices = data
             self.apps = {app.key: app for app in snapshot.apps if not app.hidden}
             self.render_apps()
-            notice = "  ".join((*snapshot.issues, check_notice)).strip()
-            self.status.set("  ".join(part for part in (prefix, notice, f"已读取 {len(self.apps)} 个应用。") if part))
+            self.status.set("  ".join(part for part in (prefix, *notices, f"已读取 {len(self.apps)} 个应用。") if part))
             if removed:
-                self.last_state = "removed"
-                self.scan_app(last_app, prefix or "已复核卸载登记。")
+                app, records = removed
+                message = prefix or "已复核卸载登记。"
+                if prefix.startswith(RESTART_MESSAGE):
+                    message += " 已复核卸载登记。"
+                self.scan_app(app, message, records)
 
         self.work("正在读取 Windows 安装登记…", read, show)
 
@@ -386,12 +409,28 @@ class Window:
             self.last_state = "pending"
         self.refresh(message)
 
-    def scan_app(self, app, prefix=""):
-        self.scan_again = lambda: self.scan_app(app)
+    def scan_app(self, app, prefix="", restart_records=()):
+        def read():
+            preview = self.service.preview(app)
+            notices = []
+            for name in restart_records:
+                try:
+                    self.service.complete_restart(name)
+                except (OSError, windows.Unsafe) as error:
+                    notices.append(f"无法清除已复核的重启记录。{error}")
+            return preview, notices
+
+        def show(data):
+            preview, notices = data
+            if self.last_app and self.last_app.key == app.key:
+                self.last_state = "removed"
+            self.scan_again = lambda: self.scan_app(app)
+            self.show_preview(preview, "  ".join(part for part in (prefix, *notices) if part))
+
+        self.scan_again = lambda: self.scan_app(app, prefix, restart_records)
         self.show_preview(None)
         self.tabs.select(self.residue_tab)
-        self.work("正在复核卸载状态并扫描残留…", lambda: self.service.preview(app),
-                  lambda preview: self.show_preview(preview, prefix))
+        self.work("正在复核卸载状态并扫描残留…", read, show)
 
     def scan_ai(self):
         key = tuple(PRODUCTS)[self.ai_choices.current()]
@@ -444,15 +483,20 @@ class Window:
 
         self.work("正在备份、验证并清理…", lambda: self.service.clean(preview, selected), done)
 
-    def load_backups(self):
+    def load_backups(self, *, preserve_status=False):
+        if self.busy:
+            self.backup_refresh_pending = True
+            return
+
         def show(names):
             self.backup_tree.delete(*self.backup_tree.get_children())
             for name in names:
                 self.backup_tree.insert("", "end", iid=name, values=(name,))
             self.backup_selection()
-            self.status.set(f"发现 {len(names)} 个本地 ZIP。")
+            if not preserve_status:
+                self.status.set(f"发现 {len(names)} 个本地 ZIP。")
 
-        self.work("正在读取备份目录…", self.service.backups, show)
+        self.work("" if preserve_status else "正在读取备份目录…", self.service.backups, show)
 
     def recover(self, restore):
         selection = self.backup_tree.selection()

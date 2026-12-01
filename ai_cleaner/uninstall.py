@@ -1,15 +1,17 @@
 """Conservative launch plans, post-uninstall detection and residue ownership."""
 
 import ctypes as c
+import json
+import os
 import re
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes as w
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from . import installed, windows
-from .catalog import PRODUCTS, package_product
+from .catalog import FAMILY, PRODUCTS, package_product
 from .cleaner import Cleaner
 
 MSI = c.WinDLL("msi", winmode=0x800)
@@ -35,6 +37,8 @@ SHARED = frozenset({"common files", "windowsapps", "modifiablewindowsapps", "win
                     "windows defender", "windows defender advanced threat protection", "windows nt",
                     "microsoft", "microsoft shared", "microsoft office", "internet explorer",
                     "reference assemblies", "msbuild", "dotnet", "windows kits", "windows security"})
+RESTART_RECORD = re.compile(r"[0-9a-f]{32}\.json")
+RESTART_MESSAGE = "卸载程序报告需要重启。请重启后打开 AI Cleaner 并刷新。"
 
 
 class TrustFile(c.Structure):
@@ -330,7 +334,12 @@ class Uninstaller:
         if code in {1223, 1602}:
             return UninstallResult("cancelled", "卸载程序报告已取消。", backup)
         if code in {1641, 3010}:
-            return UninstallResult("restart", "卸载程序报告需要重启。请重启后刷新。", backup)
+            message = RESTART_MESSAGE
+            try:
+                self.remember_restart(app)
+            except (OSError, windows.Unsafe) as error:
+                message += f" 无法保存重启后的复核记录。{error}"
+            return UninstallResult("restart", message, backup)
         if code != 0:
             return UninstallResult("failed", f"卸载程序返回失败代码 {code}。", backup)
         try:
@@ -340,6 +349,54 @@ class Uninstaller:
             return UninstallResult("pending", f"暂时无法核对安装状态。{error}", backup)
         message = "已确认当前用户的软件包注册消失。" if app.family else "已确认所选 Windows 卸载登记消失。"
         return UninstallResult("removed", message, backup)
+
+    def remember_restart(self, app):
+        # Keep only the identity and residue preview inputs, without a launch command.
+        data = json.dumps([*app.key, app.name, app.kind, app.location, app.family]).encode("ascii")
+        with ExitStack() as stack:
+            path, parent = self.cleaner.storage(stack, "PendingRestart", create=True)
+            with windows.open_file(parent, path / f"{uuid4().hex}.json", create=True) as (file, _, _):
+                file.write(data)
+                file.flush()
+                os.fsync(file.fileno())
+
+    def pending_restarts(self):
+        with ExitStack() as stack:
+            try:
+                path, parent = self.cleaner.storage(stack, "PendingRestart")
+            except FileNotFoundError:
+                return
+            for name, attrs in windows.directory_entries(parent):
+                if not RESTART_RECORD.fullmatch(name) or attrs & (windows.UNSAFE_ATTRIBUTES | windows.DIRECTORY):
+                    continue
+                try:
+                    with windows.open_file(parent, path / name) as (file, _, stamp):
+                        if stamp[3] > 512 * 1024:
+                            continue
+                        data = json.load(file)
+                except (OSError, ValueError, RecursionError, windows.Unsafe):
+                    continue
+                if not isinstance(data, list) or len(data) != 6 or not all(isinstance(item, str) for item in data):
+                    continue
+                source, key, title, kind, location, family = data
+                if source == "msix":
+                    valid = kind == "MSIX" and FAMILY.fullmatch(family) and key == family.casefold()
+                else:
+                    valid = source in {"user", "machine32", "machine64"} and key and kind in {"Win32", "MSI"} and not family
+                if valid:
+                    yield name, installed.App((source, key), installed.label(title), "", "", kind,
+                                              location=location, family=family)
+
+    def complete_restart(self, name):
+        if not RESTART_RECORD.fullmatch(name):
+            raise windows.Unsafe("无效的重启复核记录")
+        with ExitStack() as stack:
+            try:
+                path, parent = self.cleaner.storage(stack, "PendingRestart")
+                with windows.open_file(parent, path / name, delete=True) as (_, handle, _):
+                    windows.mark_delete(handle, path / name)
+            except FileNotFoundError:
+                pass
 
     def ai_preview(self, key):
         return self.package_preview(PRODUCTS[key])

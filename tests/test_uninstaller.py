@@ -1,3 +1,4 @@
+import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -64,10 +65,12 @@ class LaunchTests(unittest.TestCase):
               patch.object(uninstall, "msi_code", return_value=CODE),
               patch.object(installed, "system_path", return_value=SYSTEM),
               patch.object(installed, "start_process", return_value=child) as start,
-              patch.object(service, "registration_present", return_value=True) as present):
+              patch.object(service, "registration_present", return_value=True) as present,
+              patch.object(service, "remember_restart") as remember):
             for code, state in ((0, "pending"), (1602, "cancelled"), (42, "failed"), (3010, "restart")):
                 child.returncode = code
                 self.assertEqual(service.uninstall(plan).state, state)
+            remember.assert_called_once_with(MSI)
             present.return_value = False
             child.returncode = 0
             self.assertEqual(service.uninstall(plan).state, "removed")
@@ -95,17 +98,47 @@ class LaunchTests(unittest.TestCase):
     def test_packages_filter_frameworks_protection_and_ambiguous_targets(self):
         row = {"Name": "Synthetic.Example", "Publisher": "CN=Fixture", "PackageFullName": FULL,
                "PackageFamilyName": FAMILY, "NonRemovable": False, "IsDevelopmentMode": False,
-               "PartiallyStaged": False}
+               "IsPartiallyStaged": False}
         app, = installed.package_rows([row])
         self.assertFalse(app.protected)
         self.assertEqual(app.family, FAMILY)
         self.assertFalse(installed.package_rows([dict(row, IsFramework=True)]))
         self.assertFalse(installed.package_rows([dict(row, PackageFullName=FULL + "'")]))
-        for rows in ([row, row], [dict(row, NonRemovable=True)], [dict(row, IsDevelopmentMode=True)]):
-            self.assertTrue(installed.package_rows(rows)[0].protected)
+        self.assertTrue(installed.package_rows([row, row])[0].protected)
+        for flag in ("NonRemovable", "IsDevelopmentMode", "IsPartiallyStaged"):
+            missing = row.copy()
+            del missing[flag]
+            self.assertTrue(installed.package_rows([missing])[0].protected)
+            for value in (True, None, 0, "False"):
+                with self.subTest(flag=flag, value=value):
+                    self.assertTrue(installed.package_rows([dict(row, **{flag: value})])[0].protected)
         bundle = dict(row, IsBundle=True, PackageFullName=FULL.replace("x64__", "neutral_~_"))
         target, = installed.package_rows([row, bundle])
         self.assertEqual(target.full_name, bundle["PackageFullName"])
+
+    def test_powershell_projection_preserves_real_appx_status_fields(self):
+        row = {"Name": "Synthetic.Example", "Publisher": "CN=Fixture", "PackageFullName": FULL,
+               "PackageFamilyName": FAMILY, "NonRemovable": False, "IsFramework": False,
+               "IsResourcePackage": False, "IsBundle": False, "IsDevelopmentMode": False,
+               "IsPartiallyStaged": False}
+        # Drive the shipped PowerShell projection with a fixture rather than querying any installed packages.
+        query = r"Appx\Get-AppxPackage -PackageTypeFilter Main,Bundle"
+        fixture = json.dumps([
+            row,
+            dict(row, Name="Synthetic.Staged", PackageFamilyName=FAMILY.replace("Example", "Staged"),
+                 PackageFullName=FULL.replace("Example", "Staged"), IsPartiallyStaged=True),
+            dict(row, Name="Synthetic.Unknown", PackageFamilyName=FAMILY.replace("Example", "Unknown"),
+                 PackageFullName=FULL.replace("Example", "Unknown"), IsPartiallyStaged=None),
+        ])
+        start = installed.start_appx
+
+        def synthetic_list(script):
+            self.assertIn(query, script)
+            return start(script.replace(query, "(ConvertFrom-Json -InputObject $env:AI_CLEANER_PACKAGE)"), fixture)
+
+        with patch.object(installed, "start_appx", side_effect=synthetic_list):
+            flags = {app.name: app.protected for app in installed.appx_snapshot()}
+        self.assertEqual(flags, {"Synthetic.Example": False, "Synthetic.Staged": True, "Synthetic.Unknown": True})
 
 
 class ResidueTests(unittest.TestCase):
