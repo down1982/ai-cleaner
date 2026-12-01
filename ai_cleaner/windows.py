@@ -363,16 +363,21 @@ def package_registered(family):
     raise c.WinError(result)
 
 
+def process_enumeration_error():
+    error = c.WinError(c.get_last_error())
+    return Unsafe(f"无法核对 Windows 进程状态，已停止操作。{error}")
+
+
 def product_running(family, names):
     snapshot = process_snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot == INVALID_HANDLE:
-        raise c.WinError(c.get_last_error())
+        raise process_enumeration_error()
     try:
         process = ProcessEntry()
         process.size = c.sizeof(process)
         ok = first_process(snapshot, c.byref(process))
         if not ok:
-            raise c.WinError(c.get_last_error())
+            raise process_enumeration_error()
         while ok:
             if process.name.casefold() in names:
                 return True
@@ -388,7 +393,7 @@ def product_running(family, names):
                     close_handle(handle)
             ok = next_process(snapshot, c.byref(process))
         if c.get_last_error() != 18:  # ERROR_NO_MORE_FILES
-            raise c.WinError(c.get_last_error())
+            raise process_enumeration_error()
         return False
     finally:
         close_handle(snapshot)

@@ -3,6 +3,7 @@
 import time
 import tkinter as tk
 import traceback
+from ctypes import set_last_error
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -24,8 +25,8 @@ class Dialogs:
     def askyesno(self, *_args, **_kwargs):
         return self.confirmed
 
-    def showerror(self, _title, message, **_kwargs):
-        self.errors.append(message)
+    def showerror(self, title, message, **_kwargs):
+        self.errors.append((title, message))
 
     def showinfo(self, _title, message, **_kwargs):
         self.messages.append(message)
@@ -78,12 +79,12 @@ class Fixture(Uninstaller):
         return FixtureProcess(self.code, self.marker)
 
 
-def wait(root, view, dialogs):
+def wait(root, view, dialogs=None):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         root.update()
-        if dialogs.errors:
-            raise RuntimeError(dialogs.errors[-1])
+        if dialogs is not None and dialogs.errors:
+            raise RuntimeError(dialogs.errors[-1][1])
         if not view.busy:
             return
         time.sleep(0.02)
@@ -241,20 +242,90 @@ def exercise_restart(root, local):
         window.destroy()
 
 
+def exercise_scan_protection(root, local):
+    product = PRODUCTS["codex"]
+    folder = local / "Packages" / product.family / "LocalState"
+    folder.mkdir(parents=True)
+    leftover = folder / "会话.json"
+    leftover.write_bytes(b"process fixture")
+    service, dialogs = Uninstaller(local), Dialogs()
+    dialogs.confirmed = True
+    app = installed.App(("msix", product.family.casefold()), product.label, "", "", "MSIX", family=product.family)
+
+    def snapshot_failure(*_):
+        set_last_error(5)  # ERROR_ACCESS_DENIED
+        return windows.INVALID_HANDLE
+
+    with (patch.object(installed, "desktop_snapshot", return_value=installed.Snapshot(())),
+          patch.object(installed, "appx_snapshot", side_effect=windows.Unsafe("读取 MSIX 注册超时")),
+          patch.object(windows, "product_running", side_effect=AssertionError("unexpected process query")) as running):
+        view = Window(root, service, dialogs)
+        wait(root, view, dialogs)
+        view.refresh_button.invoke()
+        wait(root, view, dialogs)
+        assert "MSIX 列表不可用" in view.status.get()
+        running.assert_not_called()
+
+    with (patch.object(windows, "package_registered", return_value=False) as registered,
+          patch.object(uninstall, "require_standard_user")):
+        view.tabs.select(view.residue_tab)
+        root.update()
+        with patch.object(windows, "product_running", return_value=True):
+            view.ai_scan_button.invoke()
+            wait(root, view, dialogs)
+            assert "同名进程仍在运行" in view.residue_note.get()
+            view.scan_app(app)
+            wait(root, view, dialogs)
+            assert "同名进程仍在运行" in view.status.get()
+            assert view.preview is None and view.clean_button.instate(["disabled"])
+
+        with patch.object(windows, "process_snapshot", side_effect=snapshot_failure):
+            view.ai_scan_button.invoke()
+            wait(root, view)
+            title, text = dialogs.errors.pop()
+            assert title == "操作未完成" and "无法核对 Windows 进程状态" in text and "WinError 5" in text
+            assert view.residue_note.get() == text
+            assert view.preview is None and view.clean_button.instate(["disabled"])
+
+        with (patch.object(windows, "product_running", return_value=False),
+              leftover.open("ab")):
+            view.ai_scan_button.invoke()
+            wait(root, view, dialogs)
+            assert "文件或目录正在使用" in view.residue_note.get() and "WinError 32" in view.residue_note.get()
+            assert view.preview is None and view.clean_button.instate(["disabled"])
+
+        registered.return_value = True
+        with patch.object(windows, "product_running") as running:
+            view.ai_scan_button.invoke()
+            wait(root, view, dialogs)
+            assert "当前用户仍注册了此软件包" in view.residue_note.get()
+            running.assert_not_called()
+
+        registered.return_value = False
+        with patch.object(windows, "product_running", return_value=False) as running:
+            view.rescan_button.invoke()
+            wait(root, view, dialogs)
+            assert len(view.preview.rows) == 1
+            view.select_button.invoke()
+            root.update()
+            assert view.clean_button.instate(["!disabled"])
+            running.return_value = True
+            view.clean_button.invoke()
+            wait(root, view, dialogs)
+            assert "同名进程仍在运行" in view.status.get()
+            assert leftover.read_bytes() == b"process fixture"
+            assert not service.backups()
+
+
 def run(report):
     try:
-        with TemporaryDirectory(prefix="ai-cleaner-gui-smoke-") as temporary:
-            root = tk.Tk()
-            try:
-                exercise(root, Path(temporary))
-            finally:
-                root.destroy()
-        with TemporaryDirectory(prefix="ai-cleaner-restart-smoke-") as temporary:
-            root = tk.Tk()
-            try:
-                exercise_restart(root, Path(temporary))
-            finally:
-                root.destroy()
+        for scenario in (exercise, exercise_restart, exercise_scan_protection):
+            with TemporaryDirectory(prefix="ai-cleaner-gui-smoke-") as temporary:
+                root = tk.Tk()
+                try:
+                    scenario(root, Path(temporary))
+                finally:
+                    root.destroy()
     except Exception:
         report.write_text(traceback.format_exc(), encoding="utf-8")
         return 1

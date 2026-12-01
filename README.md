@@ -7,8 +7,8 @@ AI Cleaner 是中文 Windows 便携卸载工具。它列出已登记的桌面应
 从 [GitHub Releases](https://github.com/down1982/ai-cleaner/releases) 下载 ZIP 和同名的 `.sha256` 文件。在 PowerShell 中比较下面两条命令输出的 SHA-256。
 
 ```powershell
-Get-FileHash .\AI-Cleaner-0.2.1-windows-x64.zip -Algorithm SHA256
-Get-Content .\AI-Cleaner-0.2.1-windows-x64.zip.sha256
+Get-FileHash .\AI-Cleaner-0.2.2-windows-x64.zip -Algorithm SHA256
+Get-Content .\AI-Cleaner-0.2.2-windows-x64.zip.sha256
 ```
 
 解压整个 ZIP，然后双击 `AI-Cleaner-GUI.exe`。请保留同目录下的 `_internal`，以普通用户身份运行。支持 Windows 10/11 x64 和本机固定 NTFS 卷。发布程序未做 Authenticode 签名，Windows 可能显示 SmartScreen 提示。
@@ -38,6 +38,8 @@ Get-Content .\AI-Cleaner-0.2.1-windows-x64.zip.sha256
 从 AI Cleaner 卸载上表的 MSIX 时，请先完全退出应用。工具在调用 Windows 卸载前归档并验证可访问的专属状态文件。已经卸载的 Codex 和 Claude 也可在 **卸载残留** 中独立扫描。Windows 卸载普通 MSIX 时可能自行移除包数据，残留页只会列出实际仍存在的文件。
 
 MSIX 扫描范围为精确包系列目录下的 `LocalState`、`LocalCache`、`RoamingState` 和 `Settings`。项目目录、通用模型目录、`%USERPROFILE%\.codex`、`CODEX_HOME`、`%APPDATA%\Claude` 和其他用户的数据均排除。包已重新注册、检测到相关进程、路径异常、硬链接、备用数据流、文件被占用或无法核对状态时，程序中止操作。每个包最多处理 2,048 个文件、2,048 个目录、32 层相对路径和 2 GiB 数据。
+
+残留页会说明已检测到的安装状态、运行进程或文件占用。进程枚举失败会显示 Windows 错误，并阻止预览或清理。
 
 清理前，工具重新核对文件身份、属性和目录清单。ZIP 写入磁盘后，工具重新读取清单并逐文件验证 SHA-256 和 ZIP CRC，再通过原文件句柄清理所选文件。清理若中途停止，完整且已验证的 ZIP 会保留。请在扫描和清理期间避免启动、重装或更新目标应用。
 

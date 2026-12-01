@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from . import installed, windows
 from .catalog import FAMILY, PRODUCTS, package_product
-from .cleaner import Cleaner
+from .cleaner import Cleaner, PackageActive
 
 MSI = c.WinDLL("msi", winmode=0x800)
 TRUST = c.WinDLL("wintrust", winmode=0x800)
@@ -412,7 +412,7 @@ class Uninstaller:
 
     def preview(self, app):
         if self.registration_present(app):
-            raise windows.Unsafe("仍有安装登记，或软件包已重新安装")
+            raise PackageActive("仍有安装登记，或软件包已重新安装")
         if app.family:
             return self.package_preview(package_product(app.family))
         try:
