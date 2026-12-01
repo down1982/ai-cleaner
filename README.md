@@ -7,8 +7,8 @@ AI Cleaner 是中文 Windows 便携卸载工具。它列出已登记的桌面应
 从 [GitHub Releases](https://github.com/down1982/ai-cleaner/releases) 下载 ZIP 和同名的 `.sha256` 文件。在 PowerShell 中比较下面两条命令输出的 SHA-256。
 
 ```powershell
-Get-FileHash .\AI-Cleaner-0.2.0-windows-x64.zip -Algorithm SHA256
-Get-Content .\AI-Cleaner-0.2.0-windows-x64.zip.sha256
+Get-FileHash .\AI-Cleaner-0.2.1-windows-x64.zip -Algorithm SHA256
+Get-Content .\AI-Cleaner-0.2.1-windows-x64.zip.sha256
 ```
 
 解压整个 ZIP，然后双击 `AI-Cleaner-GUI.exe`。请保留同目录下的 `_internal`，以普通用户身份运行。支持 Windows 10/11 x64 和本机固定 NTFS 卷。发布程序未做 Authenticode 签名，Windows 可能显示 SmartScreen 提示。
@@ -17,7 +17,7 @@ Get-Content .\AI-Cleaner-0.2.0-windows-x64.zip.sha256
 
 1. 在 **已安装应用** 中按应用名称、发布者、类型或版本搜索。单击列标题排序，按 F5 刷新。登记大小由安装程序提供，可能为空或与磁盘占用不同。
 2. 选择一项并点 **卸载所选应用**，核对应用和卸载入口后确认。厂商或 Windows 可能另行要求确认。若打开的是 **Windows 卸载列表**，在该界面中选择应用并完成操作，再回来刷新。
-3. 程序刷新安装记录并显示取消、失败、等待完成或已核对移除等结果。某些厂商启动器会提前退出，等待厂商窗口完成后再次刷新。Windows Installer 若要求重启，由用户自行重启。
+3. 程序刷新安装记录并显示取消、失败、等待完成或已核对移除等结果。某些厂商启动器会提前退出，等待厂商窗口完成后再次刷新。Windows Installer 若要求重启，请在重启后打开 AI Cleaner 并刷新。工具会保留待复核记录，并再次检查实际安装登记。
 4. 登记消失后，在 **卸载残留** 查看路径、归属、大小和处理方式。可以单选或用 Ctrl、Shift 多选可清理的文件。**备份并清理所选** 会再次要求确认。
 
 | 应用类型 | 卸载入口 | 残留处理 |
