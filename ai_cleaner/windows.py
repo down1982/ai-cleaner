@@ -160,18 +160,20 @@ process_package = bind(
 )
 
 
-def local_appdata():
-    folder_id = (c.c_char * 16).from_buffer_copy(
-        UUID("f1b32785-6fba-4fcf-9d55-7b8e7f157091").bytes_le
-    )
+def folder_path(identifier):
+    folder_id = (c.c_char * 16).from_buffer_copy(UUID(identifier).bytes_le)
     value = c.c_void_p()
     result = known_folder(folder_id, 0, None, c.byref(value))
     if result:
-        raise Unsafe(f"无法读取用户 LocalAppData（HRESULT {result & 0xffffffff:#x}）")
+        raise Unsafe(f"无法读取 Windows 已知目录（HRESULT {result & 0xffffffff:#x}）")
     try:
         return Path(c.wstring_at(value))
     finally:
         free(value)
+
+
+def local_appdata():
+    return folder_path("f1b32785-6fba-4fcf-9d55-7b8e7f157091")
 
 
 def check_name(name):

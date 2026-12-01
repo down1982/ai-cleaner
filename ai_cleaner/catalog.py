@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 from . import windows
@@ -25,6 +26,16 @@ PRODUCTS = {
 # These are per-package state locations. Other parts of the package and profile
 # are deliberately outside the cleanup scope.
 STATE_DIRECTORIES = frozenset({"LocalState", "LocalCache", "RoamingState", "Settings"})
+FAMILY = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[a-z0-9]{13}", re.ASCII)
+
+
+def package_product(family):
+    if not FAMILY.fullmatch(family):
+        raise windows.Unsafe("无效的 Windows 软件包系列标识")
+    for product in PRODUCTS.values():
+        if product.family.casefold() == family.casefold():
+            return product
+    return Product("msix", family, family, frozenset())
 
 
 def blocked_reason(product):
