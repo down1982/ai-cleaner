@@ -81,8 +81,12 @@ class Cleaner:
         if reason:
             raise windows.Unsafe(reason)
 
-    def inventory(self, stack, product, for_delete=False):
-        self.require_inactive(product)
+    def inventory(self, stack, product, for_delete=False, *, for_backup=False):
+        if for_backup:
+            if windows.product_running(product.family, product.executables):
+                raise windows.Unsafe("请完全退出此应用后再备份")
+        else:
+            self.require_inactive(product)
         parent = windows.pin_path(stack, self.local)
         packages = self.local / "Packages"
         root = packages / product.family
@@ -122,24 +126,41 @@ class Cleaner:
         handle, _ = stack.enter_context(windows.pin_directory(handle, path, disposition))
         return path, handle
 
-    def clean(self, product, expected, notify):
+    def write_backup(self, stack, product, files, notify):
+        path, parent = self.storage(stack, "Backups", create=True)
+        date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        path /= f"{product.key}-{date}-{uuid4().hex}.zip"
+        file, _, _ = stack.enter_context(windows.open_file(parent, path, create=True))
+        notify(f"正在写入备份 {path}")
+        archive.write(file, product, files)
+        notify(f"备份已校验 {path}")
+        return path
+
+    def backup(self, product):
+        with ExitStack() as stack:
+            inventory = self.inventory(stack, product, for_backup=True)
+            if not inventory.files:
+                return None
+            path = self.write_backup(stack, product, inventory.files, lambda _: None)
+            inventory.check_unchanged()
+            return path
+
+    def clean(self, product, expected, notify, *, selected=None):
         with ExitStack() as source_stack:
             inventory = self.inventory(source_stack, product, for_delete=True)
             if not inventory.files or inventory.signature() != expected:
                 raise windows.Unsafe("预览后文件或目录发生变化，请重新预览")
+            names = set(inventory.files) if selected is None else set(selected)
+            if not names or not names <= inventory.files.keys():
+                raise windows.Unsafe("请从本次预览中选择文件")
+            files = {name: inventory.files[name] for name in sorted(names)}
             with ExitStack() as backup_stack:
-                path, parent = self.storage(backup_stack, "Backups", create=True)
-                date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                path /= f"{product.key}-{date}-{uuid4().hex}.zip"
-                file, _, _ = backup_stack.enter_context(windows.open_file(parent, path, create=True))
-                notify(f"正在写入备份 {path}")
-                archive.write(file, product, inventory.files)
-                notify(f"备份已校验 {path}")
+                path = self.write_backup(backup_stack, product, files, notify)
                 self.require_inactive(product)
                 inventory.check_unchanged()
                 count = 0
                 try:
-                    for source in inventory.files.values():
+                    for source in files.values():
                         inventory.check_file(source)
                         windows.mark_delete(source.handle, source.path)
                         source.file.close()

@@ -7,7 +7,7 @@ import zipfile
 from contextlib import ExitStack
 
 from . import windows
-from .catalog import PRODUCTS, STATE_DIRECTORIES
+from .catalog import FAMILY, STATE_DIRECTORIES, package_product
 
 MAX_FILES = 2048
 MAX_DIRECTORIES = 2048
@@ -42,7 +42,10 @@ def write(file, product, sources):
             with archive.open(f"data/{name}", "w", force_zip64=True) as destination:
                 digest = copy_and_hash(source.file, size, destination)
             rows.append({"path": name, "size": size, "sha256": digest})
-        manifest = {"format": 1, "product": product.key, "family": product.family, "files": rows}
+        manifest = {
+            "format": 2 if product.key == "msix" else 1,
+            "product": product.key, "family": product.family, "files": rows,
+        }
         archive.writestr(MANIFEST, json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
     file.flush()
     os.fsync(file.fileno())
@@ -81,11 +84,15 @@ def verify(archive):
     manifest = json.loads(archive.read(MANIFEST))
     if (
         not isinstance(manifest, dict) or set(manifest) != {"format", "product", "family", "files"}
-        or type(manifest["format"]) is not int or manifest["format"] != 1
-        or not isinstance(manifest["product"], str) or manifest["product"] not in PRODUCTS
-        or manifest["family"] != PRODUCTS[manifest["product"]].family
+        or type(manifest["format"]) is not int or manifest["format"] not in {1, 2}
+        or not isinstance(manifest["product"], str) or not isinstance(manifest["family"], str)
+        or not FAMILY.fullmatch(manifest["family"])
     ):
         raise windows.Unsafe("无法识别备份格式或软件包标识")
+    product = package_product(manifest["family"])
+    if (manifest["product"] != product.key or manifest["family"] != product.family
+            or manifest["format"] != (2 if product.key == "msix" else 1)):
+        raise windows.Unsafe("备份产品与软件包标识不匹配")
     rows = manifest["files"]
     if not isinstance(rows, list) or not 0 < len(rows) <= MAX_FILES:
         raise windows.Unsafe("备份文件清单长度无效")
