@@ -47,6 +47,17 @@ def inspect_zip(path):
         print(name)
 
 
+def is_inbox_windows_library(name):
+    # Windows 10 and later provide the UCRT and API-set contracts in the OS.
+    # https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment
+    name = name.lower()
+    return name == "_internal/ucrtbase.dll" or (
+        name.startswith(("_internal/api-ms-win-core-", "_internal/api-ms-win-crt-"))
+        and name.endswith(".dll")
+        and name.count("/") == 1
+    )
+
+
 def build(output):
     output.mkdir(parents=True, exist_ok=True)
     release_path = output / f"{BUNDLE}-{VERSION}-windows-x64.zip"
@@ -62,6 +73,8 @@ def build(output):
         bundle = work / "dist" / BUNDLE
         runtime_files = {path.relative_to(bundle).as_posix(): path
                          for path in bundle.rglob("*") if path.is_file()}
+        runtime_files = {name: path for name, path in runtime_files.items()
+                         if not is_inbox_windows_library(name)}
         inspect_names(list(runtime_files), packaged=False)
         installer = distribution("pyinstaller")
         installer_notice = next(path for path in installer.files if path.name == "COPYING.txt")
