@@ -10,6 +10,7 @@ from tkinter import messagebox, ttk
 
 from . import VERSION, windows
 from .catalog import PRODUCTS
+from .cleaner import PackageActive
 from .uninstall import RESTART_MESSAGE, Uninstaller
 
 BACKGROUND = "#edf2f0"
@@ -232,7 +233,7 @@ class Window:
         self.residue_selection()
         self.backup_selection()
 
-    def work(self, message, operation, done):
+    def work(self, message, operation, done, *, on_failure=None):
         if self.busy:
             return
         self.set_busy(True)
@@ -243,23 +244,33 @@ class Window:
             try:
                 self.queue.put((True, operation()))
             except Exception as error:
-                self.queue.put((False, str(error)))
+                self.queue.put((False, error))
 
         threading.Thread(target=run, daemon=True).start()
-        self.root.after(35, self.finish, done)
+        self.root.after(35, self.finish, done, on_failure)
 
-    def finish(self, done):
+    def finish(self, done, on_failure):
         try:
             success, value = self.queue.get_nowait()
         except queue.Empty:
-            self.root.after(35, self.finish, done)
+            self.root.after(35, self.finish, done, on_failure)
             return
         self.set_busy(False)
         if success:
             done(value)
         else:
-            self.status.set("操作未完成。")
-            self.dialogs.showerror("操作未完成", value, parent=self.root)
+            message = str(value)
+            blocked = isinstance(value, PackageActive)
+            if isinstance(value, OSError) and getattr(value, "winerror", None) in {32, 33}:
+                blocked = True
+                message = f"文件或目录正在使用。请关闭占用它的程序后重试。{message}"
+            if on_failure:
+                on_failure(message)
+            if blocked:
+                self.status.set(f"暂不可操作。{message}")
+            else:
+                self.status.set("操作未完成。")
+                self.dialogs.showerror("操作未完成", message, parent=self.root)
         if not self.busy and self.backup_refresh_pending:
             self.backup_refresh_pending = False
             if self.tabs.select() == str(self.backup_tab):
@@ -430,13 +441,14 @@ class Window:
         self.scan_again = lambda: self.scan_app(app, prefix, restart_records)
         self.show_preview(None)
         self.tabs.select(self.residue_tab)
-        self.work("正在复核卸载状态并扫描残留…", read, show)
+        self.work("正在复核卸载状态并扫描残留…", read, show, on_failure=self.residue_note.set)
 
     def scan_ai(self):
         key = tuple(PRODUCTS)[self.ai_choices.current()]
         self.scan_again = self.scan_ai
         self.show_preview(None)
-        self.work("正在扫描所选 AI 应用的专属残留…", lambda: self.service.ai_preview(key), self.show_preview)
+        self.work("正在扫描所选 AI 应用的专属残留…", lambda: self.service.ai_preview(key), self.show_preview,
+                  on_failure=self.residue_note.set)
 
     def rescan(self):
         if self.scan_again and not self.busy:

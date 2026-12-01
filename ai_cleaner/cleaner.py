@@ -71,6 +71,10 @@ def collect(stack, parent, path, relative, inventory, for_delete):
         inventory.files["/".join(parts)] = Source(child, file, file_handle, stamp)
 
 
+class PackageActive(windows.Unsafe):
+    """The application is installed or a matching process is running."""
+
+
 class Cleaner:
     def __init__(self, local, status=blocked_reason):
         self.local = local
@@ -79,12 +83,12 @@ class Cleaner:
     def require_inactive(self, product):
         reason = self.status(product)
         if reason:
-            raise windows.Unsafe(reason)
+            raise PackageActive(reason)
 
     def inventory(self, stack, product, for_delete=False, *, for_backup=False):
         if for_backup:
             if windows.product_running(product.family, product.executables):
-                raise windows.Unsafe("请完全退出此应用后再备份")
+                raise PackageActive("请完全退出此应用后再备份")
         else:
             self.require_inactive(product)
         parent = windows.pin_path(stack, self.local)

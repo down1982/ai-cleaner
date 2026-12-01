@@ -7,13 +7,14 @@ import sys
 import unittest
 import zipfile
 from contextlib import ExitStack
+from ctypes import set_last_error
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from ai_cleaner import VERSION, archive, smoke, windows
 from ai_cleaner.catalog import PRODUCTS, blocked_reason
-from ai_cleaner.cleaner import Cleaner
+from ai_cleaner.cleaner import Cleaner, PackageActive
 
 
 class CleanerTests(unittest.TestCase):
@@ -66,12 +67,57 @@ class CleanerTests(unittest.TestCase):
                     patch.object(windows, "product_running", return_value=running),
                 ):
                     self.cleaner.status = blocked_reason
-                    with self.assertRaises(windows.Unsafe):
+                    with self.assertRaises(PackageActive):
                         self.preview()
         with patch.object(windows, "package_registered", side_effect=OSError("query failed")):
             with self.assertRaises(OSError):
                 self.preview()
         self.assertTrue(self.source.exists())
+
+    def test_process_query_protects_matching_names_and_package_identity(self):
+        def first(_, entry):
+            entry._obj.name = "CODEX.EXE"
+            entry._obj.pid = 123
+            return True
+
+        def process_package(_, __, buffer):
+            buffer.value = self.product.family.upper()
+            return 0
+
+        with (patch.object(windows, "process_snapshot", return_value=11),
+              patch.object(windows, "first_process", side_effect=first),
+              patch.object(windows, "open_process", return_value=22) as open_process,
+              patch.object(windows, "process_package", side_effect=process_package),
+              patch.object(windows, "close_handle") as close_handle):
+            self.assertTrue(windows.product_running(self.product.family, self.product.executables))
+            open_process.assert_not_called()
+            close_handle.assert_called_once_with(11)
+
+            close_handle.reset_mock()
+            self.assertTrue(windows.product_running(self.product.family, ()))
+            self.assertEqual([call.args for call in close_handle.call_args_list], [(22,), (11,)])
+
+    def test_process_query_reports_enumeration_failures(self):
+        def stop(error):
+            def call(*_):
+                set_last_error(error)
+                return False
+            return call
+
+        args = self.product.family, ()
+        with (patch.object(windows, "process_snapshot", return_value=11),
+              patch.object(windows, "first_process", return_value=True) as first,
+              patch.object(windows, "open_process", return_value=None),
+              patch.object(windows, "next_process", side_effect=stop(18)) as next_process,
+              patch.object(windows, "close_handle") as close_handle):
+            self.assertFalse(windows.product_running(*args))
+            next_process.side_effect = stop(5)
+            with self.assertRaisesRegex(windows.Unsafe, "无法核对 Windows 进程状态.*WinError 5"):
+                windows.product_running(*args)
+            first.side_effect = stop(5)
+            with self.assertRaisesRegex(windows.Unsafe, "无法核对 Windows 进程状态.*WinError 5"):
+                windows.product_running(*args)
+            self.assertEqual([call.args for call in close_handle.call_args_list], [(11,), (11,), (11,)])
 
     def test_changed_after_preview(self):
         for action in (
