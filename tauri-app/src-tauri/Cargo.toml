@@ -1,0 +1,26 @@
+[package]
+name = "ai-cleaner"
+version = "0.1.0"
+edition = "2021"
+description = "AI Cleaner - 便携卸载工具，清理 AI 应用残留前先备份会话与配置"
+
+[lib]
+name = "ai_cleaner_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.52"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+crc32fast = "1"
+chrono = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI Cleaner</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <div class="menubar">
+    <div class="appbtn"><span class="logo"></span>AI Cleaner</div>
+    <span data-menu="file">文件</span>
+    <span data-menu="view">查看</span>
+    <span data-menu="tools">工具</span>
+    <span data-menu="help">帮助</span>
+  </div>
+
+  <!-- ============ 1 软件列表 ============ -->
+  <section id="view-list" class="view">
+    <div class="toolbar">
+      <div class="tb" id="btn-uninstall"><span class="ik" data-ico="trash"></span>卸载…</div>
+      <div class="tb" id="btn-scan"><span class="ik" data-ico="scan"></span>扫描残留</div>
+      <div class="tb" id="btn-refresh"><span class="ik" data-ico="refresh"></span>刷新<span class="m" style="margin-left:4px">F5</span></div>
+      <div class="tsep"></div>
+      <div class="tb" id="btn-backups"><span class="ik" data-ico="folder"></span>备份目录</div>
+      <div class="tsp"></div>
+      <label class="search" id="search-box">
+        <span data-ico="search"></span>
+        <input id="search" type="text" placeholder="搜索软件名称或发布者" autocomplete="off" spellcheck="false">
+        <span class="m" style="font-size:11px">Ctrl+F</span>
+      </label>
+    </div>
+    <div class="lv">
+      <div class="lvm">
+        <div class="hd" id="list-head">
+          <div class="c1" data-sort="name">名称</div>
+          <div class="c2" data-sort="publisher">发布者</div>
+          <div class="c3 r" data-sort="size">大小</div>
+          <div class="c4" data-sort="date">安装日期</div>
+        </div>
+        <div class="rows" id="list-rows"></div>
+      </div>
+    </div>
+    <div class="split"></div>
+    <div class="pane" id="pane"></div>
+    <div class="status">
+      <div id="st-count">共 0 个程序</div>
+      <div id="st-sel"></div>
+      <div class="f m">↑↓ 选择 · Enter 卸载 · Ctrl+F 搜索</div>
+      <div class="grip"></div>
+    </div>
+  </section>
+
+  <!-- ============ 2 卸载后预览 ============ -->
+  <section id="view-residue" class="view" hidden>
+    <div class="toolbar">
+      <div class="rtitle"><span id="res-app"></span><span class="m" id="res-count"></span></div>
+      <div class="tsep"></div>
+      <div class="tb" id="btn-rescan"><span class="ik" data-ico="scan"></span>重新扫描</div>
+      <div class="tb" id="btn-all"><span class="ik" data-ico="all"></span>全选</div>
+      <div class="tb" id="btn-invert"><span class="ik" data-ico="inv"></span>反选</div>
+      <div class="tsp"></div>
+      <div class="tb" id="btn-back"><span class="ik" data-ico="back"></span>返回列表</div>
+    </div>
+    <div class="lv">
+      <div class="lvm">
+        <div class="hd">
+          <div class="cbh"><div class="box" id="res-head-box"></div></div>
+          <div style="flex:1">路径</div>
+          <div style="width:140px">归属</div>
+          <div class="r" style="width:88px">大小</div>
+          <div style="width:110px;padding-left:16px">备份状态</div>
+        </div>
+        <div class="rows" id="res-rows"></div>
+      </div>
+    </div>
+    <div class="cmd">
+      <div class="l">
+        <div class="sum"><span id="cmd-sum"></span><span id="cmd-sum-sub"></span></div>
+        <div class="order">先备份会话和配置，校验通过后清理所选文件。</div>
+        <div class="dest">备份至 <div class="path"><span class="ph" id="cmd-dir"></span><span class="pt" id="cmd-zip" style="font-weight:400"></span></div></div>
+      </div>
+      <div class="btns">
+        <button class="btn lg" id="btn-cancel">取消</button>
+        <button class="btn danger lg def" id="btn-clean" style="min-width:132px">备份并清理</button>
+      </div>
+    </div>
+    <div class="status">
+      <div id="res-st-count"></div>
+      <div id="res-st-sel"></div>
+      <div class="f m">空格 勾选/取消 · Ctrl+A 全选 · Esc 取消</div>
+      <div class="grip"></div>
+    </div>
+  </section>
+
+  <!-- ============ 对话框 ============ -->
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="dlg" id="dlg-confirm" hidden>
+    <div class="tbar"><span class="logo"></span>AI Cleaner<span class="sp"></span><div class="wc"><i class="x" data-close>✕</i></div></div>
+    <div class="bd">
+      <div class="ic q" data-ico="trash"></div>
+      <div style="flex:1;min-width:0">
+        <h3 id="confirm-title"></h3>
+        <div class="ct m" id="confirm-text"></div>
+        <div class="detail" id="confirm-detail" hidden></div>
+      </div>
+    </div>
+    <div class="ft"><button class="btn lg primary def" id="confirm-ok"></button><button class="btn lg" data-close>取消</button></div>
+  </div>
+
+  <div class="dlg" id="dlg-busy" hidden style="width:420px">
+    <div class="tbar"><span class="logo"></span>AI Cleaner<span class="sp"></span></div>
+    <div class="bd">
+      <div class="ic q" data-ico="refresh"></div>
+      <div style="flex:1;min-width:0"><h3 id="busy-title">正在处理…</h3><div class="ct m" id="busy-text"></div></div>
+    </div>
+  </div>
+
+  <div class="dlg" id="dlg-done" hidden style="width:580px">
+    <div class="tbar"><span class="logo"></span>AI Cleaner<span class="sp"></span><div class="wc"><i class="x" data-close>✕</i></div></div>
+    <div class="bd">
+      <div class="ic ok" data-ico="chk"></div>
+      <div style="flex:1;min-width:0">
+        <h3>清理完成，备份已校验通过</h3>
+        <div class="ct m" id="done-text"></div>
+        <dl class="kv" id="done-kv"></dl>
+      </div>
+    </div>
+    <div class="ft">
+      <button class="btn lg primary def" id="done-open" style="min-width:116px"><span data-ico="folder"></span>打开备份目录</button>
+      <button class="btn lg" data-close>完成</button>
+    </div>
+  </div>
+
+  <div class="dlg" id="dlg-fail" hidden style="width:560px">
+    <div class="tbar"><span class="logo"></span>AI Cleaner<span class="sp"></span><div class="wc"><i class="x" data-close>✕</i></div></div>
+    <div class="bd">
+      <div class="ic er" data-ico="x"></div>
+      <div style="flex:1;min-width:0">
+        <h3 id="fail-title">备份校验失败，原文件已保留</h3>
+        <div class="ct m" id="fail-text"></div>
+        <div class="detail" id="fail-detail"></div>
+        <ol class="next" id="fail-next"></ol>
+      </div>
+    </div>
+    <div class="ft">
+      <button class="btn lg primary def" id="fail-retry">重新备份</button>
+      <button class="btn lg" id="fail-open">打开备份目录</button>
+      <button class="btn lg" data-close>关闭</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
