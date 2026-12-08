@@ -26,8 +26,8 @@ const $ = (id) => document.getElementById(id);
 const state = {
   apps: [],
   query: '',
-  sortKey: 'date',
-  sortAsc: false,
+  sortKey: 'name',
+  sortAsc: true,
   selectedId: null,
   listFocused: true,
   scan: null,
