@@ -67,10 +67,11 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke
 .tr.sel .m{color:#fff}
 .c1{flex:1;display:flex;align-items:center;gap:8px}
 .c2{width:230px}
-.c3{width:88px;text-align:right;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:flex-end;
-  background:linear-gradient(rgba(31,58,95,.20),rgba(31,58,95,.20)) right 8px bottom 3px / calc((100% - 16px)*var(--p,0)) 2px no-repeat}
+.c3{width:88px;text-align:right;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:flex-end;position:relative}
 .c4{width:104px;font-variant-numeric:tabular-nums;padding-left:16px!important}
-.tr.sel .c3{background-image:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55))}
+.tr>.c3,.rr>.s{padding-bottom:2px}
+.tr>.c3:after,.rr>.s:after{content:"";position:absolute;right:8px;bottom:2px;height:2px;width:calc((100% - 16px)*var(--p,0));background:rgba(31,58,95,.20);pointer-events:none}
+.tr.sel>.c3:after{background:rgba(255,255,255,.55)}
 .ico{width:20px;height:20px;border-radius:5px;flex:none;display:grid;place-items:center;color:#fff;font:700 9px/1 var(--font);
   box-shadow:inset 0 0 0 1px rgba(0,0,0,.10),inset 0 1px 0 rgba(255,255,255,.28),0 1px 1px rgba(0,0,0,.12)}
 .ico svg{width:12px;height:12px;stroke:#fff;stroke-width:1.8}
@@ -136,9 +137,8 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke
 .path .pt{flex:none;white-space:nowrap;color:var(--text);font-weight:600}
 .ro .path .ph,.ro .path .pt{color:var(--text-dis);font-weight:400}
 .o{width:140px;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.s{width:88px;text-align:right;padding:0 8px;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:flex-end;
-  background:linear-gradient(rgba(31,58,95,.20),rgba(31,58,95,.20)) right 8px bottom 3px / calc((100% - 16px)*var(--p,0)) 2px no-repeat}
-.rr.ro .s{background-image:linear-gradient(#D9D5CC,#D9D5CC)}
+.s{width:88px;text-align:right;padding:0 8px;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:flex-end;position:relative}
+.rr.ro>.s:after{background:#D9D5CC}
 .b{width:110px;padding:0 8px 0 16px}
 .pill{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 8px;border-radius:9px;font-size:11px;background:#fff;color:var(--ink);border:1px solid rgba(31,58,95,.25)}
 .pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink)}
