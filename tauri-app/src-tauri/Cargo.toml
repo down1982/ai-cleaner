@@ -1,12 +1,15 @@
 [package]
 name = "ai-cleaner"
-version = "0.1.0"
+version = "0.5.3"
 edition = "2021"
-description = "AI Cleaner - 便携卸载工具，清理 AI 应用残留前先备份会话与配置"
+description = "AI Cleaner - 卸载 AI 工具"
 
 [lib]
 name = "ai_cleaner_lib"
 crate-type = ["rlib"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -17,8 +20,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 winreg = "0.52"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-crc32fast = "1"
+sha2 = "0.11"
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ApplicationInstallationAndServicing", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust"] }
 chrono = "0.4"
+base64 = "0.21"
+png = "0.18"
+windows = { version = "0.62", features = ["ApplicationModel_Core", "Management_Deployment", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 
 [profile.release]
 opt-level = "s"

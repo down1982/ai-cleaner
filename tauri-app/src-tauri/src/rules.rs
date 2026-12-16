@@ -1,0 +1,606 @@
+use crate::model::{AppEntry, CliProduct, Install};
+use crate::util::from_hex;
+use crate::{system, util};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const MAX_BUNDLE: usize = 512 * 1024;
+const MAX_AGE: i64 = 30 * 86400;
+const DOMAIN: &[u8] = b"AI Cleaner Windows catalog v1\0";
+const EMBEDDED: &str = include_str!("../rules/baseline.json");
+const PRODUCTION: &str = include_str!("../rules/production.json");
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    schema: u32,
+    profiles: Vec<Profile>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    id: String,
+    #[serde(default)]
+    npm: Vec<String>,
+    #[serde(default)]
+    msix: Vec<String>,
+    #[serde(default)]
+    win32: Vec<WinRule>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct WinRule {
+    name: String,
+    publisher: String,
+    #[serde(default)]
+    version_suffix: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    revision: u64,
+    issued_at: i64,
+    expires_at: i64,
+    sha256: String,
+    bytes: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Signed {
+    signed: String,
+    signature: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cache {
+    manifest: Signed,
+    bundle: String,
+    #[serde(default)]
+    etag: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Deployment {
+    base_url: String,
+    public_key: String,
+}
+
+pub struct Updates {
+    base: String,
+    key: VerifyingKey,
+    dir: PathBuf,
+}
+
+impl Catalog {
+    pub fn baseline() -> Self {
+        Self::parse(EMBEDDED).expect("invalid bundled application catalog")
+    }
+
+    fn parse(bundle: &str) -> Result<Self, String> {
+        let catalog: Self = serde_json::from_str(bundle).map_err(|e| e.to_string())?;
+        if catalog.schema != 1 || catalog.profiles.len() > 1024 {
+            return Err("规则格式或条目上限无效。".into());
+        }
+        let mut ids = BTreeSet::new();
+        let mut selectors = BTreeSet::new();
+        for profile in &catalog.profiles {
+            if profile.id.is_empty()
+                || profile.id.len() > 64
+                || !profile
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                || !ids.insert(&profile.id)
+            {
+                return Err("规则应用 ID 无效或重复。".into());
+            }
+            for name in &profile.npm {
+                if !crate::npm::valid_name(name)
+                    || !selectors.insert(("npm", name.to_lowercase(), String::new()))
+                {
+                    return Err("npm 匹配项无效或重复。".into());
+                }
+            }
+            for family in &profile.msix {
+                if family.is_empty()
+                    || !family
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || !selectors.insert(("msix", family.to_lowercase(), String::new()))
+                {
+                    return Err("MSIX 匹配项无效或重复。".into());
+                }
+            }
+            for rule in &profile.win32 {
+                if rule.name.trim().is_empty()
+                    || rule.publisher.trim().is_empty()
+                    || !selectors.insert((
+                        "win32",
+                        rule.name.to_lowercase(),
+                        rule.publisher.to_lowercase(),
+                    ))
+                {
+                    return Err("Windows 匹配项无效或重复。".into());
+                }
+            }
+        }
+        Ok(catalog)
+    }
+
+    pub fn identify(&self, app: &AppEntry) -> Option<&str> {
+        // Inventory-only built-in detection. Signed remote rules, data paths
+        // and backup/uninstall support remain unchanged.
+        if matches!(app.install, Install::StandaloneCli(CliProduct::Antigravity)) {
+            return Some(CliProduct::Antigravity.profile());
+        }
+        self.profiles
+            .iter()
+            .find(|profile| match &app.install {
+                Install::Msix { family, .. } => {
+                    profile.msix.iter().any(|f| f.eq_ignore_ascii_case(family))
+                }
+                Install::Npm { package, .. } => {
+                    profile.npm.iter().any(|p| p.eq_ignore_ascii_case(package))
+                }
+                Install::Other if matches!(app.kind.as_str(), "npm" | "pnpm" | "bun") => profile
+                    .npm
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&app.name)),
+                Install::Win32 { .. } => profile.win32.iter().any(|rule| {
+                    if !rule.publisher.eq_ignore_ascii_case(app.publisher.trim()) {
+                        return false;
+                    }
+                    let name = app.name.trim().to_lowercase();
+                    let expected = rule.name.to_lowercase();
+                    name == expected
+                        || rule.version_suffix
+                            && name
+                                .strip_prefix(&expected)
+                                .and_then(|rest| rest.strip_prefix(' '))
+                                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                }),
+                Install::StandaloneCli(product) => profile.id == product.profile(),
+                Install::Other => false,
+            })
+            .map(|profile| profile.id.as_str())
+    }
+}
+
+#[cfg(test)]
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Updates {
+    pub fn configured() -> Option<Self> {
+        if option_env!("AICLEANER_RULES_OFFLINE") == Some("1") {
+            return None;
+        }
+        let deployment: Deployment = serde_json::from_str(PRODUCTION).ok()?;
+        let (base, public_key) = match (
+            option_env!("AICLEANER_RULES_BASE_URL"),
+            option_env!("AICLEANER_RULES_PUBLIC_KEY"),
+        ) {
+            (Some(base), Some(key)) => (base, key),
+            (None, None) => (&*deployment.base_url, &*deployment.public_key),
+            _ => return None,
+        };
+        let base = base.trim_end_matches('/');
+        let key = VerifyingKey::from_bytes(&from_hex(public_key).ok()?).ok()?;
+        if !base.starts_with("https://") || base.contains(['?', '#', '@', '\\']) {
+            return None;
+        }
+        let dir = util::env_dir("LOCALAPPDATA")?
+            .join("AICleaner")
+            .join("rules-v1");
+        Some(Self {
+            base: base.into(),
+            key,
+            dir,
+        })
+    }
+
+    fn metadata(&self, envelope: &Signed) -> Result<Manifest, String> {
+        let mut message = DOMAIN.to_vec();
+        message.extend_from_slice(envelope.signed.as_bytes());
+        let signature = Signature::from_bytes(&from_hex(&envelope.signature)?);
+        self.key
+            .verify_strict(&message, &signature)
+            .map_err(|_| "规则清单签名无效。")?;
+        let info: Manifest = serde_json::from_str(&envelope.signed).map_err(|e| e.to_string())?;
+        if info.schema != 1
+            || info.revision == 0
+            || info.bytes == 0
+            || info.bytes > MAX_BUNDLE
+            || !info
+                .expires_at
+                .checked_sub(info.issued_at)
+                .is_some_and(|age| (1..=MAX_AGE).contains(&age))
+        {
+            return Err("规则清单版本、大小或有效期无效。".into());
+        }
+        let _ = from_hex::<32>(&info.sha256)?;
+        Ok(info)
+    }
+
+    fn active(info: &Manifest, now: i64) -> bool {
+        info.issued_at <= now && now < info.expires_at
+    }
+
+    fn verified_catalog(&self, info: &Manifest, bundle: &str) -> Result<Catalog, String> {
+        if bundle.len() != info.bytes
+            || <[u8; 32]>::from(Sha256::digest(bundle.as_bytes())) != from_hex(&info.sha256)?
+        {
+            return Err("规则包摘要与签名清单不一致。".into());
+        }
+        let mut catalog = Catalog::parse(bundle)?;
+        // A newer profile can replace its baseline selectors. Cleanup capabilities are independent.
+        let overridden: BTreeSet<_> = catalog.profiles.iter().map(|p| p.id.clone()).collect();
+        catalog.profiles.extend(
+            Catalog::baseline()
+                .profiles
+                .into_iter()
+                .filter(|p| !overridden.contains(&p.id)),
+        );
+        Ok(catalog)
+    }
+
+    fn cache(&self) -> Option<(Cache, Manifest)> {
+        let file = File::open(self.dir.join("catalog.json")).ok()?;
+        let mut raw = Vec::new();
+        file.take((MAX_BUNDLE * 3) as u64)
+            .read_to_end(&mut raw)
+            .ok()?;
+        let cache: Cache = serde_json::from_slice(&raw).ok()?;
+        let info = self.metadata(&cache.manifest).ok()?;
+        self.verified_catalog(&info, &cache.bundle).ok()?;
+        Some((cache, info))
+    }
+
+    pub fn expires_at(&self) -> Option<i64> {
+        self.cache().map(|(_, manifest)| manifest.expires_at)
+    }
+
+    pub fn offline(&self) -> (Catalog, Option<u64>) {
+        let loaded = self.cache().and_then(|(cache, info)| {
+            Self::active(&info, chrono::Utc::now().timestamp()).then_some(())?;
+            Some((
+                self.verified_catalog(&info, &cache.bundle).ok()?,
+                Some(info.revision),
+            ))
+        });
+        loaded.unwrap_or_else(|| (Catalog::baseline(), None))
+    }
+
+    fn get(
+        &self,
+        name: &str,
+        max: usize,
+        etag: Option<&str>,
+    ) -> Result<Option<(String, Option<String>)>, String> {
+        #[cfg(test)]
+        let protocol = if self.base.starts_with("http://127.0.0.1:") {
+            "=http"
+        } else {
+            "=https"
+        };
+        #[cfg(not(test))]
+        let protocol = "=https";
+        let url = format!("{}/{}", self.base, name);
+        let mut command = Command::new(system::system_program("curl.exe"));
+        command.args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--proto",
+            protocol,
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            &max.to_string(),
+            "--write-out",
+            "\n%{http_code}\n%header{etag}",
+        ]);
+        if let Some(etag) = etag {
+            command.args(["--header", &format!("If-None-Match: {etag}")]);
+        }
+        let output = system::probe(command.args(["--", &url]), Duration::from_secs(10))?;
+        if !output.status.success() || output.stdout.len() > max + 260 {
+            return Err("规则服务暂不可用。".into());
+        }
+        let raw = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        let (body_and_status, tag) = raw.rsplit_once('\n').ok_or("无法读取规则响应头。")?;
+        match body_and_status.rsplit_once('\n') {
+            Some(("", "304")) if etag.is_some() => Ok(None),
+            Some((body, "200")) if body.len() <= max => {
+                Ok(Some((body.into(), valid_etag(tag).map(str::to_string))))
+            }
+            _ => Err("规则服务返回了无效响应。".into()),
+        }
+    }
+
+    pub fn refresh(&self) -> Result<Option<u64>, String> {
+        let cached = self.cache();
+        let etag = cached
+            .as_ref()
+            .filter(|(_, info)| Self::active(info, chrono::Utc::now().timestamp()))
+            .and_then(|(cache, _)| cache.etag.as_deref())
+            .and_then(valid_etag);
+        let Some((raw, etag)) = self.get("manifest.json", 16384, etag)? else {
+            return Ok(None);
+        };
+        let manifest: Signed = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let info = self.metadata(&manifest)?;
+        if !Self::active(&info, chrono::Utc::now().timestamp()) {
+            return Err("规则清单已过期或尚未生效。".into());
+        }
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let _lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(self.dir.join("update.lock"))
+            .map_err(|e| e.to_string())?;
+        if let Some((_, cached)) = self.cache() {
+            if cached.revision > info.revision
+                || cached.revision == info.revision && cached.sha256 != info.sha256
+            {
+                return Err("拒绝旧版本或同版本不同内容的规则。".into());
+            }
+            if cached.revision == info.revision && cached.expires_at >= info.expires_at {
+                return Ok(None);
+            }
+        }
+        let (bundle, _) = self
+            .get(
+                &format!("revisions/{}.json", info.revision),
+                info.bytes,
+                None,
+            )?
+            .ok_or("未收到规则包。")?;
+        self.verified_catalog(&info, &bundle)?;
+        let raw = serde_json::to_vec(&Cache {
+            manifest,
+            bundle,
+            etag,
+        })
+        .map_err(|e| e.to_string())?;
+        publish_cache(&self.dir, &raw).map_err(|e| e.to_string())?;
+        Ok(Some(info.revision))
+    }
+}
+
+fn valid_etag(value: &str) -> Option<&str> {
+    let value = value.trim();
+    if value.len() > 255 {
+        return None;
+    }
+    let quoted = value.strip_prefix("W/").unwrap_or(value);
+    let token = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    token
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && b != b'"')
+        .then_some(value)
+}
+
+fn publish_cache(dir: &Path, raw: &[u8]) -> std::io::Result<()> {
+    let partial = dir.join(format!(
+        "catalog-{}-{}.tmp",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)?;
+    let written = file.write_all(raw).and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&partial, dir.join("catalog.json")));
+    if result.is_err() {
+        let _ = fs::remove_file(partial);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{TcpListener, TcpStream};
+    use std::os::windows::process::CommandExt;
+
+    #[test]
+    fn expired_signed_cache_falls_back_to_the_builtin_catalog() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let fixture = crate::tests::Fixture::new();
+        let key = SigningKey::from_bytes(&[41; 32]);
+        let updates = Updates {
+            base: "https://example.invalid".into(),
+            key: key.verifying_key(),
+            dir: fixture.path.clone(),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let bundle = r#"{"schema":1,"profiles":[]}"#.to_string();
+        let signed =
+            serde_json::json!({"schema":1,"revision":20,"issuedAt":now-86401,"expiresAt":now-1,
+            "sha256":hex_sha256(bundle.as_bytes()),"bytes":bundle.len()})
+            .to_string();
+        let message = [DOMAIN, signed.as_bytes()].concat();
+        let signature = key
+            .sign(&message)
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let cache = Cache {
+            manifest: Signed { signed, signature },
+            bundle,
+            etag: None,
+        };
+        fs::write(
+            updates.dir.join("catalog.json"),
+            serde_json::to_vec(&cache).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updates.cache().unwrap().1.revision, 20);
+        let (fallback, revision) = updates.offline();
+        assert_eq!(revision, None);
+        assert!(fallback.profiles.iter().any(|p| p.id == "codex"));
+    }
+
+    #[test]
+    fn catalog_schema_cannot_supply_cleanup_policy() {
+        assert!(Catalog::parse(
+            r#"{"schema":1,"profiles":[{"id":"codex","deletePaths":["anywhere"]}]}"#
+        )
+        .is_err());
+    }
+
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    #[ignore = "runs the release publisher and HTTP API with a temporary signing key"]
+    fn published_rules_validate_and_survive_network_loss() {
+        let fixture = crate::tests::Fixture::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let publisher = root.join("rules-api").join("publish.mjs");
+        let server = root.join("rules-api").join("server.mjs");
+        let key_path = fixture.path.join("test-private.pem");
+        let public = fixture.path.join("public");
+        let catalog = fixture.path.join("catalog.json");
+        fs::write(
+            &catalog,
+            r#"{"schema":1,"profiles":[{"id":"fixture-ai","npm":["fixture-ai"]}]}"#,
+        )
+        .unwrap();
+        let key_result = system::probe(
+            Command::new("node.exe")
+                .arg(&publisher)
+                .arg("keygen")
+                .arg(&key_path),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(
+            key_result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&key_result.stderr)
+        );
+        let key = VerifyingKey::from_bytes(
+            &from_hex(String::from_utf8_lossy(&key_result.stdout).trim()).unwrap(),
+        )
+        .unwrap();
+        let publish = |revision: &str| {
+            let result = system::probe(
+                Command::new("node.exe")
+                    .arg(&publisher)
+                    .arg("publish")
+                    .arg(&catalog)
+                    .arg(revision)
+                    .arg(&public)
+                    .arg(&key_path),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+        publish("1");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let server = Server(
+            Command::new("node.exe")
+                .arg(server)
+                .arg(&public)
+                .arg(address.port().to_string())
+                .env("HOST", "127.0.0.1")
+                .creation_flags(0x0800_0000)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let base = format!("http://{address}/v1/rules/windows/stable");
+        assert!(
+            (0..80).any(|_| {
+                if TcpStream::connect(address).is_ok() {
+                    true
+                } else {
+                    std::thread::sleep(Duration::from_millis(25));
+                    false
+                }
+            }),
+            "API server did not start"
+        );
+        let updates = Updates {
+            base,
+            key,
+            dir: fixture.path.join("cache"),
+        };
+        assert_eq!(updates.offline().1, None);
+        assert_eq!(updates.refresh().unwrap(), Some(1));
+        assert_eq!(updates.refresh().unwrap(), None);
+        assert_eq!(updates.offline().1, Some(1));
+        assert!(updates
+            .offline()
+            .0
+            .profiles
+            .iter()
+            .any(|p| p.id == "fixture-ai"));
+        let release = public.join(r"v1\rules\windows\stable");
+        let old = fs::read(release.join("manifest.json")).unwrap();
+        publish("2");
+        fs::write(release.join(r"revisions\2.json"), b"tampered catalog").unwrap();
+        assert!(updates.refresh().is_err());
+        assert_eq!(updates.offline().1, Some(1));
+        publish("3");
+        let mut envelope: Signed =
+            serde_json::from_slice(&fs::read(release.join("manifest.json")).unwrap()).unwrap();
+        envelope.signature = "00".repeat(64);
+        fs::write(
+            release.join("manifest.json"),
+            serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+        assert!(updates.refresh().is_err());
+        fs::remove_file(release.join("manifest.json")).unwrap();
+        publish("3");
+        assert_eq!(updates.refresh().unwrap(), Some(3));
+        fs::write(release.join("manifest.json"), old).unwrap();
+        assert!(updates.refresh().is_err());
+        drop(server);
+        assert!(updates.refresh().is_err());
+        assert_eq!(updates.offline().1, Some(3));
+        assert!(updates.offline().0.profiles.iter().any(|p| p.id == "codex"));
+    }
+}

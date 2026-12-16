@@ -1,583 +1,344 @@
-const { invoke } = window.__TAURI__.core;
+'use strict';
 
-const I = {
-  search: '<svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.2"/><path d="M9.8 9.8 14 14"/></svg>',
-  refresh: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg>',
-  trash: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
-  scan: '<svg viewBox="0 0 16 16"><path d="M2 5V3h2M12 3h2v2M14 11v2h-2M4 13H2v-2M2 8h12"/></svg>',
-  back: '<svg viewBox="0 0 16 16"><path d="M13 8H3M7 4 3 8l4 4"/></svg>',
-  all: '<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="m5 8.2 2.2 2.2L11 6"/></svg>',
-  inv: '<svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg>',
-  folder: '<svg viewBox="0 0 16 16"><path d="M1.8 4.5h4.2l1.4 1.5h6.8v6.8H1.8z"/></svg>',
-  code: '<svg viewBox="0 0 16 16"><path d="M5 6 3 8l2 2M11 6l2 2-2 2M9 4 7 12"/></svg>',
-  chk: '<svg viewBox="0 0 16 16"><path d="m3 8.5 3.2 3L13 4.5"/></svg>',
-  dash: '<svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg>',
-  x: '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
-  lock: '<svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>',
-  up: '<svg class="arr" viewBox="0 0 8 6"><path d="M1 5l3-3.5L7 5"/></svg>',
-  dn: '<svg class="arr" viewBox="0 0 8 6"><path d="M1 1l3 3.5L7 1"/></svg>',
-};
+const search=$('#search');
+const rows=$('#list-rows');
+const scrollList=$('#scroll-list');
+const natural=new Intl.Collator('zh-CN',{sensitivity:'base',numeric:true});
+const iconQueue=new Set();
+let loadingIcons=false;
+let reloadTimer=0;
 
-document.querySelectorAll('[data-ico]').forEach((el) => {
-  el.innerHTML = I[el.dataset.ico] || '';
-});
-
-const $ = (id) => document.getElementById(id);
-const state = {
-  apps: [],
-  query: '',
-  sortKey: 'name',
-  sortAsc: true,
-  selectedId: null,
-  listFocused: true,
-  scan: null,
-  checks: new Set(),
-  resFocus: -1,
-  lastCleanRequest: null,
-  scanApp: null,
-  backupDir: '',
-};
-
-/* ---------- 格式化 ---------- */
-function fmtSize(bytes) {
-  if (!bytes) return '—';
-  const kb = bytes / 1024;
-  if (kb < 1) return `${bytes} B`;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(2) : kb < 100 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb < 10 ? mb.toFixed(2) : mb < 100 ? mb.toFixed(1) : Math.round(mb)} MB`;
-  const gb = mb / 1024;
-  return `${gb < 10 ? gb.toFixed(2) : gb.toFixed(1)} GB`;
+function canActOn(app) {
+  const active=selectedApp();
+  return Boolean(app && !ui.busy && !ui.loading && ui.view==='list' && !popup.open && active?.id===app.id &&
+    active.actionToken && active.actionToken===app.actionToken);
+}
+function inTab(app) {
+  return ui.filter==='all'||(ui.filter==='ai' ? app.aiProfile : app.backupProfile);
+}
+function searchKey(app) {
+  return [productName(app),app.name,app.publisher,app.installType,app.version,app.aiProfile,sourceLabel(app),
+    app.kind==='msix'?'桌面 商店':'',app.kind==='cli'?'命令行':''].join(' ').normalize('NFKC').toLowerCase();
+}
+function order(a,b) {
+  const get=app=>ui.sort==='name'?productName(app):ui.sort==='source'?sourceLabel(app):app[ui.sort];
+  const av=get(a),bv=get(b);
+  if (Boolean(av)!==Boolean(bv)) return av?-1:1;
+  const cmp=ui.sort==='sizeKb' ? av-bv : natural.compare(av || '',bv || '');
+  return (ui.descending?-cmp:cmp) || natural.compare(a.name,b.name) || natural.compare(a.id,b.id);
 }
 
-function fmtCount(n) {
-  return n.toLocaleString('en-US');
+function renderStatus() {
+  const active=selectedApp();
+  const loading=ui.loading;
+  const partial=ui.partial.length;
+  $('#st-count').textContent=loading?'已读取 '+count(ui.apps.length)+' 个程序':'共 '+count(ui.apps.length)+' 个程序';
+  $('#st-sel').textContent=active ? '已选 1 项'+(active.sizeKb?'  ·  '+bytes(active.sizeKb*1024):'') : '未选择';
+  $('#inventory-status').textContent=loading?(!ui.apps.length?'正在读取桌面软件…':ui.apps.some(app=>app.kind==='msix')?'正在核对商店应用的卸载权限…':'正在查找商店应用和命令行工具…'):
+    ui.visible.length!==ui.apps.length ? '显示 '+count(ui.visible.length)+' 项' : '';
+  const warning=$('#warning');
+  const scope=ui.partial.map(source=>source==='MSIX'?'商店应用的安装和卸载权限':source).join('、');
+  const warnings=[ui.settingsError,ui.error,partial?'未能完整核对'+scope+'。已暂停清理，按 F5 重试。':''].filter(Boolean);
+  warning.hidden=!warnings.length;
+  warning.textContent=warnings.join(' ');
+  $('#btn-refresh').disabled=loading;
+  $('#btn-refresh').classList.toggle('loading',loading);
+  $('#btn-settings').disabled=$('#st-rules').disabled=!ui.config;
+  $('#clear').hidden=!search.value;
+  $('.search .hint').hidden=Boolean(search.value);
+  for (const button of $$('[data-tab]')) button.setAttribute('aria-pressed',String(button.dataset.tab===ui.filter));
+  $('#tab-all').textContent=count(ui.apps.length);
+  $('#tab-ai').textContent=count(ui.apps.filter(app=>app.aiProfile).length);
+  $('#tab-backup').textContent=count(ui.apps.filter(app=>app.backupProfile).length);
 }
-
-function barRatio(bytes) {
-  const mb = bytes / 1048576;
-  if (mb <= 0) return 0;
-  return Math.max(0.08, Math.min(1, (Math.log10(mb) + 1.2) / 4.6)).toFixed(2);
-}
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
-const TILE_COLORS = ['#1F7AD0', '#C8683F', '#6B5BA8', '#2F6FE0', '#2E7D5B', '#D9942B', '#C23B3B', '#E0592A', '#5C8A1E', '#7AA32E', '#3A6EA5', '#2AAE67', '#4A90C2'];
-
-function tileFor(name) {
-  const clean = name.replace(/[^\p{L}\p{N}]/gu, '');
-  const isCjk = /[\u4e00-\u9fff]/.test(clean);
-  const label = isCjk ? clean.slice(0, 1) : clean.slice(0, 2).toUpperCase();
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-  return { label, color: TILE_COLORS[hash % TILE_COLORS.length] };
-}
-
-/* ---------- 列表视图 ---------- */
-function visibleApps() {
-  const q = state.query.trim().toLowerCase();
-  let rows = state.apps;
-  if (q) {
-    rows = rows.filter((a) => a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q));
-  }
-  const dir = state.sortAsc ? 1 : -1;
-  const key = state.sortKey;
-  return [...rows].sort((a, b) => {
-    let va;
-    let vb;
-    if (key === 'size') {
-      va = a.sizeKb;
-      vb = b.sizeKb;
-    } else if (key === 'date') {
-      va = a.installDate || '';
-      vb = b.installDate || '';
-    } else if (key === 'publisher') {
-      va = a.publisher.toLowerCase();
-      vb = b.publisher.toLowerCase();
-    } else {
-      va = a.name.toLowerCase();
-      vb = b.name.toLowerCase();
-    }
-    if (va < vb) return -1 * dir;
-    if (va > vb) return 1 * dir;
-    return a.name.localeCompare(b.name);
-  });
-}
-
-function renderHead() {
-  document.querySelectorAll('#list-head > div').forEach((el) => {
-    const key = el.dataset.sort;
-    el.classList.toggle('sorted', key === state.sortKey);
-    el.querySelector('.arr')?.remove();
-    if (key === state.sortKey) el.insertAdjacentHTML('beforeend', state.sortAsc ? I.up : I.dn);
-  });
-}
-
-function renderList() {
-  const rows = visibleApps();
-  renderHead();
-  const html = rows
-    .map((a) => {
-      const sel = a.id === state.selectedId;
-      const tile = tileFor(a.name);
-      const bytes = a.sizeKb * 1024;
-      return `<div class="tr${sel ? ' sel' : ''}${sel && state.listFocused ? ' focus' : ''}" data-id="${esc(a.id)}" style="--p:${barRatio(bytes)}">
-        <div class="c1"><span class="ico" style="background:${tile.color}">${esc(tile.label)}</span><span class="ell" title="${esc(a.name)}">${esc(a.name)}</span>${a.aiProfile ? '<span class="ai">AI</span>' : ''}</div>
-        <div class="c2 m">${esc(a.publisher || '—')}</div>
-        <div class="c3">${fmtSize(bytes)}</div>
-        <div class="c4 m">${esc(a.installDate || '—')}</div>
-      </div>`;
-    })
-    .join('');
-  $('list-rows').innerHTML = html || '<div class="empty">没有匹配的程序</div>';
-  const sel = state.apps.find((a) => a.id === state.selectedId);
-  $('st-count').textContent = `共 ${fmtCount(state.apps.length)} 个程序${state.query ? ` · 筛选出 ${rows.length} 个` : ''}`;
-  $('st-sel').textContent = sel ? `已选 1 项 · ${fmtSize(sel.sizeKb * 1024)}` : '';
-  renderPane(sel);
-  if (sel) {
-    const row = $('list-rows').querySelector('.tr.sel');
-    row?.scrollIntoView({ block: 'nearest' });
-  }
-}
-
-function renderPane(app) {
+function showDetails() {
+  const app=selectedApp();
+  const pane=$('#pane');
+  const actionable=Boolean(app && !ui.loading && app.actionToken);
+  const backup=Boolean(actionable && app.backupProfile);
+  $('#btn-uninstall').disabled=!actionable||!app.canUninstall;
+  $('#btn-scan').disabled=!actionable;
+  $('#btn-backup').disabled=!backup;
+  $('#btn-backup').title=backup?'先查看范围，再创建 ZIP。不会卸载应用。':'在“支持备份”中选择 Codex 或 Claude Code。';
   if (!app) {
-    $('pane').innerHTML = '<div class="hint">选择一个程序查看详情。</div>';
+    pane.innerHTML='<div class="empty-pane"><span class="placeholder-icon">'+icon('app',31)+'</span><div>'+
+      '<b>'+(ui.loading?'正在读取本机软件':'选择软件，查看安装详情')+'</b>'+
+      '<div class="note">想先保存会话和配置？在“支持备份”中选择 Codex 或 Claude Code，无需卸载。</div></div></div>';
     return;
   }
-  const tile = tileFor(app.name);
-  const backup = app.aiProfile ? '卸载前可备份会话和配置' : '该程序不在 AI 备份支持范围内';
-  $('pane').innerHTML = `
-    <div class="big"><span class="ico" style="background:${tile.color}">${esc(tile.label)}</span></div>
-    <div style="flex:1;min-width:0">
-      <h3>${esc(app.name)}${app.aiProfile ? '<span class="ai">受支持的 AI 应用</span>' : ''}</h3>
-      <dl class="props">
-        <dt>版本</dt><dd>${esc(app.version || '—')}</dd>
-        <dt>安装位置</dt><dd class="mono" title="${esc(app.installLocation)}">${esc(app.installLocation || '—')}</dd>
-        <dt>安装类型</dt><dd>${esc(app.installType)}</dd>
-        <dt>备份</dt><dd>${backup}</dd>
-        <dt>大小</dt><dd>${fmtSize(app.sizeKb * 1024)}</dd>
-        <dt>发布者</dt><dd>${esc(app.publisher || '—')}</dd>
-      </dl>
-    </div>
-    <div class="act"><button class="btn primary lg def" id="pane-uninstall">卸载…</button></div>`;
-  $('pane-uninstall').addEventListener('click', askUninstall);
+  const pending=ui.loading && !app.actionToken && app.kind==='msix';
+  const unavailable=app.kind==='msix' && ui.partial.includes('MSIX');
+  const shared=Boolean(app.backupProfile && ui.apps.some(other=>other.id!==app.id&&other.backupProfile===app.backupProfile));
+  const mode=app.backupProfile?(shared?'会话和配置可能由多个安装共用':'可备份本机会话和配置'):'残留仅供查看';
+  const path=app.installLocation;
+  const sourceId=app.kind==='msix' ? app.id.slice(5) : '';
+  pane.innerHTML='<div id="pane-icon">'+appIcon(app,37)+'</div><div class="details">'+
+    '<div class="detail-title">'+clipped(fullName(app),'bold select')+
+    (app.aiProfile?'<span class="detail-type">AI 应用</span>':'')+
+    (pending?'<span class="detail-type">核对权限中</span>':unavailable?'<span class="detail-type">权限未核实</span>':!app.canUninstall?'<span class="detail-type">不提供卸载</span>':'')+'</div>'+
+    '<div class="detail-line"><span>版本</span>'+clipped(app.version,'select')+'<span>安装类型</span>'+
+      clipped(app.installType,'select')+'<span>发布者</span>'+clipped(app.publisher,'select')+'</div>'+
+    '<div class="detail-bottom"><span>'+(sourceId?'包标识':app.kind==='cli'?'启动文件':'安装位置')+'</span>'+
+    (sourceId?clipped(sourceId,'select'):path?locationText(path):'<span class="note">未提供</span>')+'</div></div>'+
+    '<div class="pane-actions"><div class="action-line">'+
+    (app.backupProfile?'<button id="pane-backup" class="primary" '+(backup?'':'disabled')+'>备份会话…</button>':'')+
+    (app.canUninstall||pending?'<button id="pane-uninstall" '+(actionable?'':'disabled')+'>卸载…</button>':
+      '<button id="pane-scan" '+(actionable?'':'disabled')+'>预览残留</button>')+'</div>'+
+    '<div class="note">'+mode+'</div></div>';
+  bindAction('#pane-backup',()=>showPreview(app,true));
+  bindAction('#pane-uninstall',()=>askUninstall(app));
+  bindAction('#pane-scan',()=>showPreview(app,false));
 }
-
-/* ---------- 残留视图 ---------- */
-function renderResidue() {
-  const scan = state.scan;
-  if (!scan) return;
-  const ai = scan.items.filter((i) => i.group === 'ai');
-  const desktop = scan.items.filter((i) => i.group !== 'ai');
-  $('res-app').textContent = scan.appName;
-  $('res-count').textContent = `卸载后残留 · ${scan.items.length} 项`;
-  $('cmd-dir').textContent = `${scan.backupDir}\\`;
-  $('cmd-zip').textContent = scan.zipName;
-
-  const row = (item, index) => {
-    if (!item.selectable) {
-      return `<div class="rr ro" style="--p:${barRatio(item.size)}">
-        <div class="cb"><div class="box dis">${I.lock}</div></div>
-        <div class="path" title="${esc(item.path)}"><span class="ph">${esc(item.dirPart)}</span><span class="pt">${esc(item.namePart)}</span></div>
-        <div class="o">${esc(item.owner)}</div>
-        <div class="s">${item.kind === 'reg' ? '—' : fmtSize(item.size)}</div>
-        <div class="b"><span class="pill r">仅查看</span></div>
-      </div>`;
-    }
-    const on = state.checks.has(item.path);
-    const fk = index === state.resFocus;
-    return `<div class="rr${on ? ' sel' : ''}${fk ? ' fk' : ''}" data-path="${esc(item.path)}" data-index="${index}" style="--p:${barRatio(item.size)}">
-      <div class="cb"><div class="box${on ? ' on' : ''}">${on ? I.chk : ''}</div></div>
-      <div class="path" title="${esc(item.path)}"><span class="ph">${esc(item.dirPart)}</span><span class="pt">${esc(item.namePart)}</span></div>
-      <div class="o">${esc(item.owner)}</div>
-      <div class="s">${item.kind === 'reg' ? '—' : fmtSize(item.size)}</div>
-      <div class="b"><span class="pill${on ? '' : ' n'}">${on ? '待备份' : '不备份'}</span></div>
-    </div>`;
-  };
-
-  let html = '';
-  if (ai.length) {
-    const selected = ai.filter((i) => state.checks.has(i.path)).length;
-    html += `<div class="grp">AI 应用数据 <span class="cnt">${ai.length}</span><small>可备份并清理 · 已选 ${selected} 项</small></div>`;
-    ai.forEach((item) => {
-      html += row(item, scan.items.indexOf(item));
-    });
+function paintRowIcons() {
+  for (const row of rows.children) {
+    const app=ui.visible[Number(row.dataset.index)];
+    const cell=$('.app-icon',row);
+    if (ui.icons.get(app.id) && !cell.querySelector('img')) cell.outerHTML=appIcon(app);
   }
-  if (desktop.length) {
-    html += `<div class="grp rg">桌面软件残留 <span class="cnt">${desktop.length}</span><small>仅供查看，AI Cleaner 不会修改</small></div>`;
-    desktop.forEach((item) => {
-      html += row(item, -1);
-    });
-  }
-  if (!scan.items.length) {
-    html = '<div class="empty">没有发现残留文件。</div>';
-  }
-  $('res-rows').innerHTML = html;
-
-  const selectedItems = scan.items.filter((i) => i.selectable && state.checks.has(i.path));
-  const bytes = selectedItems.reduce((sum, i) => sum + i.size, 0);
-  $('cmd-sum').textContent = `已选 ${selectedItems.length} 项`;
-  $('cmd-sum-sub').textContent = `${fmtSize(bytes)} · 将先备份这 ${selectedItems.length} 项；只读残留不会被修改`;
-  const btn = $('btn-clean');
-  btn.textContent = `备份并清理 ${selectedItems.length} 项`;
-  btn.disabled = selectedItems.length === 0;
-  $('res-st-count').textContent = `${scan.items.length} 项残留`;
-  $('res-st-sel').textContent = `已选 ${selectedItems.length} 项 · ${fmtSize(bytes)}`;
-
-  const headBox = $('res-head-box');
-  const selectable = scan.items.filter((i) => i.selectable);
-  headBox.className = 'box' + (selectedItems.length && selectedItems.length === selectable.length ? ' on' : '');
-  headBox.innerHTML = selectedItems.length === 0 ? '' : selectedItems.length === selectable.length ? I.chk : I.dash;
+  if (selectedApp() && $('#pane-icon')) $('#pane-icon').innerHTML=appIcon(selectedApp(),37);
 }
-
-/* ---------- 对话框 ---------- */
-function showDialog(id) {
-  $('scrim').hidden = false;
-  document.querySelectorAll('.dlg').forEach((d) => (d.hidden = d.id !== id));
-}
-
-function closeDialogs() {
-  $('scrim').hidden = true;
-  document.querySelectorAll('.dlg').forEach((d) => (d.hidden = true));
-}
-
-document.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', closeDialogs));
-
-function confirmDialog({ title, text, detail, okLabel, onOk }) {
-  $('confirm-title').textContent = title;
-  $('confirm-text').textContent = text;
-  const d = $('confirm-detail');
-  d.hidden = !detail;
-  d.textContent = detail || '';
-  $('confirm-ok').textContent = okLabel;
-  const btn = $('confirm-ok');
-  btn.onclick = () => {
-    closeDialogs();
-    onOk();
-  };
-  showDialog('dlg-confirm');
-}
-
-function busy(title, text) {
-  $('busy-title').textContent = title;
-  $('busy-text').textContent = text || '';
-  showDialog('dlg-busy');
-}
-
-/* ---------- 动作 ---------- */
-async function refresh() {
-  state.apps = await invoke('list_apps');
-  if (!state.apps.some((a) => a.id === state.selectedId)) state.selectedId = null;
-  renderList();
-}
-
-function askUninstall() {
-  const app = state.apps.find((a) => a.id === state.selectedId);
-  if (!app) return;
-  confirmDialog({
-    title: `卸载 ${app.name}？`,
-    text: app.aiProfile
-      ? '将启动该程序自带的卸载程序。卸载完成后 AI Cleaner 会扫描残留，并在清理前备份会话和配置。'
-      : '将启动该程序自带的卸载程序。卸载完成后 AI Cleaner 会扫描残留。',
-    detail: app.uninstallString || app.quietUninstallString || '该程序没有提供卸载命令。',
-    okLabel: '启动卸载',
-    onOk: async () => {
-      busy('正在卸载…', `${app.name} 的卸载程序正在运行，请完成其中的步骤。`);
-      try {
-        await invoke('run_uninstall', { appId: app.id });
-      } catch (e) {
-        closeDialogs();
-        confirmDialog({
-          title: '卸载程序未能启动',
-          text: String(e),
-          okLabel: '仍然扫描残留',
-          onOk: () => startScan(app),
-        });
-        return;
-      }
-      await startScan(app);
-    },
-  });
-}
-
-async function startScan(app) {
-  busy('正在扫描残留…', '正在检查文件目录、快捷方式和注册表。');
+async function loadIcons() {
+  if (loadingIcons) return;
+  loadingIcons=true;
   try {
-    const scan = await invoke('scan_leftovers', { app: { id: app.id, name: app.name, publisher: app.publisher } });
-    state.scan = scan;
-    state.scanApp = app;
-    state.checks = new Set(scan.items.filter((i) => i.selectable && i.defaultSelected).map((i) => i.path));
-    state.resFocus = -1;
-    closeDialogs();
-    $('view-list').hidden = true;
-    $('view-residue').hidden = false;
-    renderResidue();
-  } catch (e) {
-    closeDialogs();
-    confirmDialog({ title: '扫描失败', text: String(e), okLabel: '重试', onOk: () => startScan(app) });
-  }
-}
-
-function backToList() {
-  $('view-residue').hidden = true;
-  $('view-list').hidden = false;
-  state.scan = null;
-  refresh();
-}
-
-async function runClean() {
-  const scan = state.scan;
-  if (!scan) return;
-  const items = scan.items.filter((i) => i.selectable && state.checks.has(i.path));
-  if (!items.length) return;
-  const request = {
-    appName: scan.appName,
-    zipName: scan.zipName,
-    items: items.map((i) => ({ kind: i.kind, path: i.path })),
-    readOnlyCount: scan.items.filter((i) => !i.selectable).length,
-    unselectedCount: scan.items.filter((i) => i.selectable && !state.checks.has(i.path)).length,
-  };
-  state.lastCleanRequest = request;
-  busy('正在备份并校验…', `正在把 ${items.length} 项写入 ZIP 并逐条校验 CRC，完成后才会清理。`);
-  const res = await invoke('backup_and_clean', { request });
-  closeDialogs();
-  if (res.ok) showDone(res, scan.appName);
-  else showFail(res, scan.appName);
-}
-
-function showDone(res, appName) {
-  $('done-text').textContent = `${appName} 的会话和配置已保存在 ZIP 中，可随时恢复。`;
-  $('done-kv').innerHTML = `
-    <div><dt>已清理文件</dt><dd class="n">${fmtCount(res.cleanedFiles)}<small>个文件（${res.cleanedItems} 个所选项目）</small></dd></div>
-    <div><dt>释放空间</dt><dd class="n">${fmtSize(res.freedBytes)}</dd></div>
-    <div><dt>备份文件</dt><dd><div class="zip"><span class="zi">ZIP</span><span class="mono" style="font-weight:600">${esc(res.zipName)}</span><span class="m">${fmtSize(res.zipSize)}</span><span class="vf">✓ 校验通过 · ${fmtCount(res.zipEntries)} 个条目</span></div></dd></div>
-    <div><dt>保存位置</dt><dd class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(res.backupDir)}">${esc(res.backupDir)}</dd></div>
-    <div><dt>未处理</dt><dd class="m">${res.readOnlyCount} 项桌面软件残留（只读）· ${res.unselectedCount} 项未勾选</dd></div>`;
-  $('done-open').onclick = () => invoke('open_path', { path: res.backupDir });
-  showDialog('dlg-done');
-}
-
-function showFail(res, appName) {
-  const f = res.failure;
-  $('fail-title').textContent = f.message;
-  $('fail-text').textContent = `未清理任何文件，${appName} 的会话和配置仍在原位置。`;
-  $('fail-detail').innerHTML = `<b style="color:var(--text)">原因：</b>${esc(f.detail)}<br><span class="mono">${esc(f.zipKept)} 已保留以便排查</span>`;
-  $('fail-next').innerHTML = f.nextSteps.map((s) => `<li>${esc(s)}</li>`).join('');
-  $('fail-retry').onclick = () => {
-    closeDialogs();
-    runClean();
-  };
-  $('fail-open').onclick = () => invoke('open_path', { path: res.backupDir });
-  showDialog('dlg-fail');
-}
-
-/* ---------- 事件 ---------- */
-$('list-rows').addEventListener('click', (e) => {
-  const row = e.target.closest('.tr');
-  if (!row) return;
-  state.selectedId = row.dataset.id;
-  state.listFocused = true;
-  renderList();
-});
-
-$('list-rows').addEventListener('dblclick', (e) => {
-  if (e.target.closest('.tr')) askUninstall();
-});
-
-$('list-head').addEventListener('click', (e) => {
-  const head = e.target.closest('[data-sort]');
-  if (!head) return;
-  const key = head.dataset.sort;
-  if (state.sortKey === key) state.sortAsc = !state.sortAsc;
-  else {
-    state.sortKey = key;
-    state.sortAsc = key === 'name' || key === 'publisher';
-  }
-  renderList();
-});
-
-$('search').addEventListener('input', (e) => {
-  state.query = e.target.value;
-  renderList();
-});
-
-$('btn-refresh').addEventListener('click', refresh);
-$('btn-uninstall').addEventListener('click', askUninstall);
-$('btn-scan').addEventListener('click', () => {
-  const app = state.apps.find((a) => a.id === state.selectedId);
-  if (app) startScan(app);
-});
-$('btn-backups').addEventListener('click', () => invoke('open_path', { path: state.backupDir }));
-
-$('btn-rescan').addEventListener('click', () => {
-  if (state.scanApp) startScan(state.scanApp);
-});
-$('btn-back').addEventListener('click', backToList);
-$('btn-cancel').addEventListener('click', backToList);
-$('btn-clean').addEventListener('click', runClean);
-$('btn-all').addEventListener('click', () => {
-  state.scan.items.filter((i) => i.selectable).forEach((i) => state.checks.add(i.path));
-  renderResidue();
-});
-$('btn-invert').addEventListener('click', () => {
-  state.scan.items
-    .filter((i) => i.selectable)
-    .forEach((i) => {
-      if (state.checks.has(i.path)) state.checks.delete(i.path);
-      else state.checks.add(i.path);
-    });
-  renderResidue();
-});
-$('res-head-box').addEventListener('click', () => $('btn-all').click());
-
-$('res-rows').addEventListener('click', (e) => {
-  const row = e.target.closest('.rr[data-path]');
-  if (!row) return;
-  const path = row.dataset.path;
-  state.resFocus = Number(row.dataset.index);
-  if (state.checks.has(path)) state.checks.delete(path);
-  else state.checks.add(path);
-  renderResidue();
-});
-
-document.addEventListener('keydown', (e) => {
-  if (!$('scrim').hidden) {
-    if (e.key === 'Escape' && $('dlg-busy').hidden) closeDialogs();
-    return;
-  }
-  const inResidue = !$('view-residue').hidden;
-  if (e.ctrlKey && e.key.toLowerCase() === 'f') {
-    e.preventDefault();
-    if (inResidue) return;
-    $('search').focus();
-    $('search').select();
-    return;
-  }
-  if (e.key === 'F5') {
-    e.preventDefault();
-    if (!inResidue) refresh();
-    return;
-  }
-  if (inResidue) {
-    const selectable = state.scan.items.map((i, idx) => ({ i, idx })).filter((x) => x.i.selectable);
-    if (e.key === 'Escape') {
-      backToList();
-      return;
-    }
-    if (e.ctrlKey && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      $('btn-all').click();
-      return;
-    }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (!selectable.length) return;
-      const cur = selectable.findIndex((x) => x.idx === state.resFocus);
-      const next = e.key === 'ArrowDown' ? Math.min(selectable.length - 1, cur + 1) : Math.max(0, cur - 1);
-      state.resFocus = selectable[cur === -1 ? 0 : next].idx;
-      renderResidue();
-      return;
-    }
-    if (e.key === ' ') {
-      e.preventDefault();
-      const item = state.scan.items[state.resFocus];
-      if (item && item.selectable) {
-        if (state.checks.has(item.path)) state.checks.delete(item.path);
-        else state.checks.add(item.path);
-        renderResidue();
+    while (iconQueue.size) {
+      const ids=[...iconQueue].slice(0,22);
+      for (const id of ids) iconQueue.delete(id);
+      const icons=await invoke('app_icons',{ids}).catch(()=>({}));
+      for (const id of ids) {
+        ui.icons.set(id,icons[id]||'');
+        iconQueue.delete(id);
       }
-      return;
+      paintRowIcons();
     }
-    return;
+  } finally {loadingIcons=false;}
+}
+const observer=new IntersectionObserver(entries=>{
+  for (const entry of entries) {
+    if (!entry.isIntersecting || !entry.target.isConnected) continue;
+    const app=ui.visible[Number(entry.target.dataset.index)];
+    if (app && !ui.icons.has(app.id) && ['app','msix'].includes(app.kind)) iconQueue.add(app.id);
+    observer.unobserve(entry.target);
   }
-  const rows = visibleApps();
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault();
-    if (!rows.length) return;
-    const cur = rows.findIndex((a) => a.id === state.selectedId);
-    const next = e.key === 'ArrowDown' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, cur - 1);
-    state.selectedId = rows[cur === -1 ? 0 : next].id;
-    state.listFocused = true;
-    renderList();
-    return;
-  }
-  if (e.key === 'Enter' && document.activeElement !== $('search')) {
-    e.preventDefault();
-    askUninstall();
-  }
-});
+  loadIcons();
+},{root:scrollList,rootMargin:'140px 0px'});
 
-/* ---------- 菜单 ---------- */
-const MENUS = {
-  file: [
-    { label: '刷新列表', hint: 'F5', run: refresh },
-    { label: '打开备份目录', run: () => invoke('open_path', { path: state.backupDir }) },
-  ],
-  view: [
-    { label: '按名称排序', run: () => setSort('name') },
-    { label: '按发布者排序', run: () => setSort('publisher') },
-    { label: '按大小排序', run: () => setSort('size') },
-    { label: '按安装日期排序', run: () => setSort('date') },
-  ],
-  tools: [
-    { label: '扫描所选程序残留', run: () => { const a = state.apps.find((x) => x.id === state.selectedId); if (a) startScan(a); } },
-    { label: '启动卸载程序', run: askUninstall },
-  ],
-  help: [{ label: '关于 AI Cleaner', run: () => confirmDialog({ title: 'AI Cleaner 0.1.0', text: '便携卸载工具：清理受支持的 AI 应用残留前，先把会话和配置打包为 ZIP 并校验。', okLabel: '好的', onOk: () => {} }) }],
-};
-
-function setSort(key) {
-  state.sortKey = key;
-  state.sortAsc = key === 'name' || key === 'publisher';
+function renderList(resetScroll=false) {
+  const query=search.value.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  ui.visible=ui.apps.filter(app=>inTab(app)&&query.every(term=>app.keywords.includes(term))).sort(order);
+  if (!selectedApp()) ui.selected=null;
+  for (const button of $$('[data-sort]')) {
+    const active=button.dataset.sort===ui.sort;
+    button.parentElement.setAttribute('aria-sort',active?(ui.descending?'descending':'ascending'):'none');
+  }
+  observer.disconnect();
+  rows.innerHTML=ui.visible.map((app,i)=>{
+    const alias=productName(app)!==app.name;
+    const detail=alias?'<span class="package">'+display(app.name)+'</span>':'';
+    return '<tr id="sw-'+i+'" data-index="'+i+'" aria-selected="'+(app.id===ui.selected)+'">'+
+      '<td><div class="name-cell" title="'+display(fullName(app))+'">'+appIcon(app)+
+      '<span class="clip">'+display(productName(app))+'</span>'+detail+
+      (app.aiProfile&&ui.filter==='all'?'<span class="ai-mark">AI</span>':'')+'</div></td>'+
+      '<td>'+clipped(app.publisher)+'</td><td>'+clipped(app.version)+'</td><td><span class="clip" title="'+
+      display(app.installType)+'">'+display(sourceLabel(app))+'</span></td><td class="num">'+(app.sizeKb?bytes(app.sizeKb*1024):'—')+
+      '</td><td>'+clipped(app.installDate)+'</td></tr>';
+  }).join('');
+  for (const row of rows.children) observer.observe(row);
+  const empty=$('#empty');
+  empty.hidden=Boolean(ui.visible.length);
+  empty.innerHTML=ui.loading?'正在查找软件…':ui.error?'未能读取完整列表。按 F5 重新扫描。':
+    query.length?'没有匹配的软件。<button class="link" id="reset-search">清空搜索</button>':
+      ui.filter==='backup'?'未找到支持会话备份的 Codex 或 Claude Code 安装。':
+      ui.filter==='ai'?'未识别到 AI 应用。可在设置中检查规则更新。':'没有读取到软件。';
+  bindAction('#reset-search',clearSearch);
+  if (resetScroll) scrollList.scrollTop=0;
+  syncActive();
+  showDetails();
+  renderStatus();
+}
+function syncActive() {
+  const row=$('tr[aria-selected="true"]',rows);
+  if (row) scrollList.setAttribute('aria-activedescendant',row.id);
+  else scrollList.removeAttribute('aria-activedescendant');
+}
+function selectRow(index, scroll=false) {
+  const app=ui.visible[index];
+  if (!app) return;
+  $('tr[aria-selected="true"]',rows)?.setAttribute('aria-selected','false');
+  ui.selected=app.id;
+  const row=rows.children[index];
+  row.setAttribute('aria-selected','true');
+  if (scroll) row.scrollIntoView({block:'nearest'});
+  syncActive();
+  showDetails();
+  renderStatus();
+}
+function switchTab(key) {
+  if (ui.filter===key) return;
+  ui.filter=key;
+  renderList(true);
+  $('tr[aria-selected="true"]',rows)?.scrollIntoView({block:'nearest'});
+}
+function clearSearch() {
+  search.value='';
+  search.focus();
+  renderList(true);
+}
+function publishInventory(apps) {
+  ui.apps=apps.map(app=>({...app,keywords:searchKey(app)}));
   renderList();
+  $('tr[aria-selected="true"]',rows)?.scrollIntoView({block:'nearest'});
 }
-
-let openMenu = null;
-function closeMenu() {
-  openMenu?.remove();
-  openMenu = null;
+async function reload() {
+  if (ui.loading || ui.view!=='list' || popup.open || ui.busy) return;
+  clearTimeout(reloadTimer);
+  ui.rulesChanged=false;
+  ui.error='';
+  ui.partial=[];
+  ui.loading=true;
+  showDetails();
+  renderStatus();
+  // A late preview may never replace the final list or the user's search.
+  let final=false;
+  const preview=new window.__TAURI__.core.Channel();
+  preview.onmessage=apps=>{ if (!final && apps.length) publishInventory(apps); };
+  try {
+    const inventory=await invoke('list_inventory',{preview,showPreview:!ui.apps.length});
+    final=true;
+    if (!inventory.win32Complete) ui.partial.push('Windows 桌面软件');
+    if (!inventory.msixComplete) ui.partial.push('MSIX');
+    if (!inventory.npmComplete) ui.partial.push('全局包');
+    ui.loading=false;
+    publishInventory(inventory.apps);
+    await refreshRules();
+  } catch(error) {
+    final=true;
+    ui.error='扫描未完成。'+errorText(error);
+    ui.loading=false;
+    renderList();
+  }
+  if (ui.rulesChanged) requestReload();
 }
+function requestReload() {
+  ui.rulesChanged=true;
+  clearTimeout(reloadTimer);
+  if (!ui.loading&&!ui.busy&&!popup.open&&ui.view==='list') reloadTimer=setTimeout(reload,130);
+}
+popup.addEventListener('close',()=>{if(ui.rulesChanged)requestReload();});
 
-document.querySelectorAll('.menubar > span[data-menu]').forEach((el) => {
-  el.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const items = MENUS[el.dataset.menu];
-    if (!items) return;
-    closeMenu();
-    const menu = document.createElement('div');
-    menu.className = 'menu';
-    menu.innerHTML = items
-      .map((it, i) => `<div data-i="${i}">${esc(it.label)}${it.hint ? `<span class="m">${esc(it.hint)}</span>` : ''}</div>`)
-      .join('');
-    menu.style.left = `${el.getBoundingClientRect().left}px`;
-    document.body.appendChild(menu);
-    menu.addEventListener('click', (ev) => {
-      const item = ev.target.closest('[data-i]');
-      if (!item) return;
-      const it = items[Number(item.dataset.i)];
-      closeMenu();
-      it.run();
-    });
-    openMenu = menu;
-  });
+async function contextActions(app) {
+  if (!canActOn(app)) return;
+  let menu;
+  try {
+    menu=await window.__TAURI__.menu.Menu.new({items:[
+      {text:'备份会话…',enabled:Boolean(app.backupProfile),action:()=>showPreview(app,true)},
+      {text:'预览残留',action:()=>showPreview(app,false)},
+      {text:'卸载…',enabled:Boolean(app.canUninstall),action:()=>askUninstall(app)},
+      {item:'Separator'},
+      {text:'安装详情',action:()=>appActions(app)}
+    ]});
+    await menu.popup();
+  } catch { appActions(app); }
+  finally { if (menu) await menu.close().catch(()=>{}); }
+}
+rows.onclick=event=>{
+  const row=event.target.closest('tr[data-index]');
+  if (!row) return;
+  scrollList.focus({preventScroll:true});
+  selectRow(Number(row.dataset.index));
+};
+rows.ondblclick=()=>appActions(selectedApp());
+rows.oncontextmenu=event=>{
+  event.preventDefault();
+  const row=event.target.closest('tr[data-index]');
+  if (!row) return;
+  scrollList.focus({preventScroll:true});
+  selectRow(Number(row.dataset.index));
+  contextActions(selectedApp());
+};
+scrollList.onkeydown=event=>{
+  if (event.target!==scrollList||!ui.visible.length||event.isComposing) return;
+  const last=ui.visible.length-1;
+  const pos=ui.visible.findIndex(app=>app.id===ui.selected);
+  const page=Math.max(1,Math.floor((scrollList.clientHeight-30)/29)-1);
+  const destinations={ArrowDown:pos+1,ArrowUp:pos<0?last:pos-1,Home:0,End:last,PageUp:pos-page,PageDown:pos+page};
+  if (Object.hasOwn(destinations,event.key)) {
+    event.preventDefault();
+    selectRow(Math.max(0,Math.min(last,destinations[event.key])),true);
+  } else if (event.key==='Enter') {
+    event.preventDefault();
+    if (pos===-1) selectRow(0,true); else appActions(selectedApp());
+  } else if (event.key==='Delete') {
+    event.preventDefault();askUninstall(selectedApp());
+  } else if (event.key==='ContextMenu' || event.key==='F10'&&event.shiftKey) {
+    event.preventDefault();contextActions(selectedApp());
+  } else if (event.key.length===1&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&event.key!==' ') {
+    event.preventDefault();search.value=event.key;search.focus();renderList(true);
+  }
+};
+search.oninput=()=>renderList(true);
+search.onkeydown=event=>{
+  if (event.isComposing||!['Enter','ArrowDown','ArrowUp'].includes(event.key)||!ui.visible.length) return;
+  event.preventDefault();
+  scrollList.focus();
+  const pos=ui.visible.findIndex(app=>app.id===ui.selected);
+  selectRow(event.key==='ArrowUp'?ui.visible.length-1:Math.max(0,pos),true);
+};
+for (const button of $$('[data-sort]')) {
+  button.onclick=()=>{
+    const key=button.dataset.sort;
+    ui.descending=ui.sort===key?!ui.descending:['installDate','sizeKb'].includes(key);
+    ui.sort=key;
+    renderList(true);
+  };
+}
+for (const button of $$('[data-tab]')) button.onclick=()=>switchTab(button.dataset.tab);
+$('#clear').onclick=clearSearch;
+$('#btn-uninstall').onclick=()=>askUninstall(selectedApp());
+$('#btn-backup').onclick=()=>showPreview(selectedApp(),true);
+$('#btn-scan').onclick=()=>showPreview(selectedApp(),false);
+$('#btn-refresh').onclick=reload;
+$('#btn-history').onclick=()=>showHistory();
+$('#st-rules').onclick=$('#btn-settings').onclick=settings;
+$('#btn-help').onclick=$('#st-version').onclick=help;
+
+document.addEventListener('keydown',event=>{
+  const {key,ctrlKey}=event;
+  if (key==='F5' || key==='F1' || ctrlKey && ['f','p','r','s','o','u'].includes(key.toLowerCase())) event.preventDefault();
+  if (ui.busy || popup.open || event.isComposing) return;
+  if (key==='F1') {help();return;}
+  if (ui.view!=='list') {
+    if (key==='Escape') returnToList();
+    if (key==='F5'&&ui.view==='preview') rescanPreview();
+    return;
+  }
+  if (ctrlKey&&key.toLowerCase()==='f') {search.focus();search.select();}
+  if (key==='F5'||ctrlKey&&key.toLowerCase()==='r') reload();
+  if (key==='Escape'&&search.value) clearSearch();
+},true);
+document.addEventListener('contextmenu',event=>{
+  if (!event.target.closest('input,textarea,.select,.path')) event.preventDefault();
 });
-
-document.addEventListener('click', closeMenu);
-
-const menuStyle = document.createElement('style');
-menuStyle.textContent = `
-.menu{position:fixed;top:30px;z-index:20;min-width:180px;background:var(--surface);border:1px solid var(--line-strong);border-radius:5px;box-shadow:0 8px 24px rgba(40,34,24,.28);padding:4px}
-.menu>div{height:26px;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:0 10px;border-radius:4px;cursor:default}
-.menu>div:hover{background:var(--ink);color:#fff}
-.menu>div:hover .m{color:#fff}
-`;
-document.head.appendChild(menuStyle);
-
-/* ---------- 启动 ---------- */
-(async function init() {
-  state.backupDir = await invoke('backup_dir_path');
-  await refresh();
-})();
+document.addEventListener('dragover',event=>event.preventDefault());
+document.addEventListener('drop',event=>event.preventDefault());
+window.__TAURI__.event.listen('operation-active',()=>{
+  $('#busy-info').textContent='正在处理文件或核对安装状态。请等待操作完成后再关闭窗口。';
+});
+window.__TAURI__.event.listen('rules-updated',async event=>{
+  await refreshRules();
+  if (event.payload===true) requestReload();
+});
+async function start() {
+  search.focus();
+  const scanning=reload();
+  try {
+    const [config,warning,version]=await Promise.all([invoke('get_config'),invoke('config_warning'),window.__TAURI__.app.getVersion()]);
+    ui.config=config;
+    ui.settingsError=warning || '';
+    ui.version=version;
+    $('#st-version').textContent='v'+version;
+  } catch (error) { ui.settingsError='读取设置失败。'+errorText(error); }
+  renderStatus();
+  await scanning;
+}
+start();

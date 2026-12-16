@@ -1,4 +1,54 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Serialize)]
+pub enum CliProduct {
+    Codex,
+    Claude,
+    Gemini,
+    OpenCode,
+    Antigravity,
+}
+
+impl CliProduct {
+    pub fn profile(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+            Self::Gemini => "gemini-cli",
+            Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity-cli",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub enum RegistryBranch {
+    Machine64,
+    Machine32,
+    User,
+}
+
+#[derive(Clone, Serialize)]
+pub enum Install {
+    Win32 {
+        branch: RegistryBranch,
+        subkey: String,
+        msi: bool,
+    },
+    Msix {
+        full_name: String,
+        family: String,
+    },
+    Npm {
+        node: PathBuf,
+        cli: PathBuf,
+        prefix: PathBuf,
+        package: String,
+    },
+    StandaloneCli(CliProduct),
+    Other,
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -11,9 +61,49 @@ pub struct AppEntry {
     pub size_kb: u64,
     pub install_location: String,
     pub install_type: String,
+    #[serde(skip)]
     pub uninstall_string: String,
-    pub quiet_uninstall_string: String,
+    #[serde(skip)]
+    pub icon_source: Option<String>,
+    pub action_token: String,
+    pub backup_profile: Option<String>,
     pub ai_profile: Option<String>,
+    pub kind: String,
+    pub has_npm: bool,
+    pub can_uninstall: bool,
+    #[serde(skip)]
+    pub install: Install,
+    #[serde(skip)]
+    pub data_profile: Option<String>,
+}
+
+impl AppEntry {
+    pub fn local_backup_profile(&self) -> Option<&str> {
+        match self.install {
+            Install::StandaloneCli(CliProduct::Codex) => Some("codex"),
+            Install::StandaloneCli(CliProduct::Claude) => Some("claude"),
+            _ => self.data_profile.as_deref(),
+        }
+    }
+
+    // Bind the user's confirmation to the observed install, including its native removal command.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let identity = (
+            &self.id,
+            &self.name,
+            &self.publisher,
+            &self.version,
+            &self.install_location,
+            &self.install_type,
+            &self.install,
+            &self.uninstall_string,
+        );
+        let Ok(bytes) = serde_json::to_vec(&identity) else {
+            return String::new();
+        };
+        crate::util::hex(&Sha256::digest(bytes))
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -30,33 +120,39 @@ pub struct Leftover {
     pub group: String,
     pub selectable: bool,
     pub default_selected: bool,
+    pub backup: bool,
+    pub link_target: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {
+    pub plan_id: u64,
+    pub backup_only: bool,
+    pub notice: Option<String>,
     pub app_name: String,
     pub ai_supported: bool,
     pub items: Vec<Leftover>,
     pub backup_dir: String,
     pub zip_name: String,
+    pub backup_before_delete: bool,
+    pub symlink_guard: bool,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CleanRequest {
-    pub app_name: String,
-    pub items: Vec<CleanItem>,
-    pub zip_name: String,
-    pub read_only_count: usize,
-    pub unselected_count: usize,
+    pub plan_id: u64,
+    pub item_ids: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct CleanItem {
-    pub kind: String,
-    pub path: String,
+pub struct BackupInfo {
+    pub zip_name: String,
+    pub zip_path: String,
+    pub zip_size: u64,
+    pub zip_entries: u64,
 }
 
 #[derive(Serialize, Clone)]
@@ -66,10 +162,9 @@ pub struct CleanResult {
     pub cleaned_items: usize,
     pub cleaned_files: u64,
     pub freed_bytes: u64,
-    pub zip_name: String,
-    pub zip_path: String,
-    pub zip_size: u64,
-    pub zip_entries: u64,
+    pub links_removed: usize,
+    pub retained_files: Vec<String>,
+    pub backup: Option<BackupInfo>,
     pub backup_dir: String,
     pub read_only_count: usize,
     pub unselected_count: usize,

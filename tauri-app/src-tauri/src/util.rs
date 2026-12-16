@@ -1,11 +1,23 @@
 use std::path::{Path, PathBuf};
 
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
 pub fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into()))
 }
 
 pub fn env_dir(name: &str) -> Option<PathBuf> {
-    std::env::var(name).ok().map(PathBuf::from).filter(|p| p.is_dir())
+    std::env::var(name)
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
 }
 
 pub fn documents_dir() -> PathBuf {
@@ -15,72 +27,6 @@ pub fn documents_dir() -> PathBuf {
         docs
     } else {
         home
-    }
-}
-
-pub fn backup_dir() -> PathBuf {
-    documents_dir().join("AI Cleaner Backups")
-}
-
-/// Windows 超过 MAX_PATH 时改用 \\?\ 前缀，避免深层目录读写失败。
-pub fn long_path(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    if s.len() < 240 || s.starts_with(r"\\?\") {
-        return p.to_path_buf();
-    }
-    if s.len() >= 2 && s.as_bytes()[1] == b':' {
-        return PathBuf::from(format!(r"\\?\{}", s));
-    }
-    p.to_path_buf()
-}
-
-pub struct DirStats {
-    pub bytes: u64,
-    pub files: u64,
-}
-
-pub fn stats(path: &Path) -> DirStats {
-    let mut out = DirStats { bytes: 0, files: 0 };
-    collect(path, &mut out);
-    out
-}
-
-fn collect(path: &Path, out: &mut DirStats) {
-    let p = long_path(path);
-    let Ok(meta) = std::fs::symlink_metadata(&p) else { return };
-    if meta.is_file() {
-        out.bytes += meta.len();
-        out.files += 1;
-        return;
-    }
-    if !meta.is_dir() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(&p) else { return };
-    for entry in entries.flatten() {
-        collect(&entry.path(), out);
-    }
-}
-
-pub fn walk_files(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    walk(root, &mut out);
-    out
-}
-
-fn walk(path: &Path, out: &mut Vec<PathBuf>) {
-    let p = long_path(path);
-    let Ok(meta) = std::fs::symlink_metadata(&p) else { return };
-    if meta.is_file() {
-        out.push(path.to_path_buf());
-        return;
-    }
-    if !meta.is_dir() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(&p) else { return };
-    for entry in entries.flatten() {
-        walk(&entry.path(), out);
     }
 }
 
@@ -105,4 +51,16 @@ pub fn sanitize_file_stem(name: &str) -> String {
         })
         .collect();
     cleaned.trim().trim_end_matches('.').to_string()
+}
+
+pub fn from_hex<const N: usize>(hex: &str) -> Result<[u8; N], String> {
+    if hex.len() != N * 2 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("签名或摘要格式无效。".into());
+    }
+    let mut out = [0; N];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte =
+            u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|_| "签名或摘要格式无效。")?;
+    }
+    Ok(out)
 }
