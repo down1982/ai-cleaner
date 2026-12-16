@@ -1,0 +1,35 @@
+# AI Cleaner
+
+> 无需下载桌面端，即可获取 AI 应用生态档案、最新识别规则与可直接交给 Coding Agent 执行的安全卸载提示词。
+
+- 主页（可视化工作台与提示词生成器）: https://down1982.github.io/ai-cleaner/
+- 完整应用生态档案 JSON: https://down1982.github.io/ai-cleaner/data/dossiers.json
+- 通用任意应用安全卸载提示词: https://down1982.github.io/ai-cleaner/prompts/universal.md
+- 云端签名规则清单 (ai-cleaner-rules): https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json
+- GitHub 仓库: https://github.com/down1982/ai-cleaner
+
+## 已收录应用档案与直链提示词
+
+- Orca (`orca`, Stably AI): https://down1982.github.io/ai-cleaner/prompts/orca.md | Web: https://down1982.github.io/ai-cleaner/?app=orca
+- Codex (`codex`, OpenAI): https://down1982.github.io/ai-cleaner/prompts/codex.md | Web: https://down1982.github.io/ai-cleaner/?app=codex
+- Claude / Claude Code (`claude`, Anthropic): https://down1982.github.io/ai-cleaner/prompts/claude.md | Web: https://down1982.github.io/ai-cleaner/?app=claude
+- Antigravity (`antigravity`, Google): https://down1982.github.io/ai-cleaner/prompts/antigravity.md | Web: https://down1982.github.io/ai-cleaner/?app=antigravity
+- Cursor (`cursor`, Anysphere): https://down1982.github.io/ai-cleaner/prompts/cursor.md | Web: https://down1982.github.io/ai-cleaner/?app=cursor
+- Windsurf (`windsurf`, Codeium): https://down1982.github.io/ai-cleaner/prompts/windsurf.md | Web: https://down1982.github.io/ai-cleaner/?app=windsurf
+- OpenCode (`opencode`, OpenCode / SST): https://down1982.github.io/ai-cleaner/prompts/opencode.md | Web: https://down1982.github.io/ai-cleaner/?app=opencode
+- Gemini CLI (`gemini-cli`, Google): https://down1982.github.io/ai-cleaner/prompts/gemini-cli.md | Web: https://down1982.github.io/ai-cleaner/?app=gemini-cli
+- OpenClaw (`openclaw`, OpenClaw): https://down1982.github.io/ai-cleaner/prompts/openclaw.md | Web: https://down1982.github.io/ai-cleaner/?app=openclaw
+- ChatGPT (`chatgpt`, OpenAI): https://down1982.github.io/ai-cleaner/prompts/chatgpt.md | Web: https://down1982.github.io/ai-cleaner/?app=chatgpt
+- TRAE CN (`trae-cn`, 字节跳动 / 北京引力弹弓): https://down1982.github.io/ai-cleaner/prompts/trae-cn.md | Web: https://down1982.github.io/ai-cleaner/?app=trae-cn
+- Qoder (`qoder`, Qoder): https://down1982.github.io/ai-cleaner/prompts/qoder.md | Web: https://down1982.github.io/ai-cleaner/?app=qoder
+- Warp (`warp`, Denver Technologies / Warp): https://down1982.github.io/ai-cleaner/prompts/warp.md | Web: https://down1982.github.io/ai-cleaner/?app=warp
+- CC Switch (`cc-switch`, ccswitch): https://down1982.github.io/ai-cleaner/prompts/cc-switch.md | Web: https://down1982.github.io/ai-cleaner/?app=cc-switch
+- 豆包 (Doubao) (`doubao`, 字节跳动 / 北京春天智云): https://down1982.github.io/ai-cleaner/prompts/doubao.md | Web: https://down1982.github.io/ai-cleaner/?app=doubao
+- WorkBuddy (`workbuddy`, Tencent): https://down1982.github.io/ai-cleaner/prompts/workbuddy.md | Web: https://down1982.github.io/ai-cleaner/?app=workbuddy
+- WorkBuddy AI (`workbuddy-ai`, Tencent): https://down1982.github.io/ai-cleaner/prompts/workbuddy-ai.md | Web: https://down1982.github.io/ai-cleaner/?app=workbuddy-ai
+- ZCode (`zcode`, ZCode): https://down1982.github.io/ai-cleaner/prompts/zcode.md | Web: https://down1982.github.io/ai-cleaner/?app=zcode
+- T3 Code (Beta) (`t3-code`, T3 Tools): https://down1982.github.io/ai-cleaner/prompts/t3-code.md | Web: https://down1982.github.io/ai-cleaner/?app=t3-code
+- Cockpit Tools (`cockpit-tools`, jlcodes): https://down1982.github.io/ai-cleaner/prompts/cockpit-tools.md | Web: https://down1982.github.io/ai-cleaner/?app=cockpit-tools
+- Magpie (`magpie-ai`, yetone): https://down1982.github.io/ai-cleaner/prompts/magpie-ai.md | Web: https://down1982.github.io/ai-cleaner/?app=magpie-ai
+- Volit AI Assistant (`volit`, volit): https://down1982.github.io/ai-cleaner/prompts/volit.md | Web: https://down1982.github.io/ai-cleaner/?app=volit
+- Token Monitor (`token-monitor`, Javis): https://down1982.github.io/ai-cleaner/prompts/token-monitor.md | Web: https://down1982.github.io/ai-cleaner/?app=token-monitor

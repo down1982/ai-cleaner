@@ -1,0 +1,760 @@
+const DOSSIERS_URL = './data/dossiers.json';
+const LIVE_MANIFEST_URL = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json';
+const LIVE_REVISIONS_BASE = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/revisions/';
+const SITE_BASE = 'https://down1982.github.io/ai-cleaner/';
+
+const state = {
+  apps: [],
+  generatedAt: '',
+  liveRevision: null,
+  selectedId: 'orca',
+  isCustom: false,
+  os: detectDefaultOs(),
+  mode: 'full',
+  filter: 'all',
+  search: '',
+  expandedPrompt: false,
+  options: {
+    archiveOwn: true,
+    exportDownloads: true,
+    surgicalPatch: true,
+    protectGit: true,
+  },
+  custom: {
+    name: '自定义目标应用',
+    ident: '',
+    paths: '',
+  },
+};
+
+const els = {
+  syncPill: document.getElementById('sync-status'),
+  syncText: document.getElementById('sync-status-text'),
+  searchInput: document.getElementById('search-input'),
+  filterButtons: [...document.querySelectorAll('.filter-pill')],
+  countAll: document.getElementById('count-all'),
+  btnCustomMode: document.getElementById('btn-custom-mode'),
+  appList: document.getElementById('app-list'),
+  detailName: document.getElementById('detail-name'),
+  detailVendor: document.getElementById('detail-vendor'),
+  detailRisk: document.getElementById('detail-risk'),
+  detailSummary: document.getElementById('detail-summary'),
+  detailMdLink: document.getElementById('detail-md-link'),
+  btnCopyLink: document.getElementById('btn-copy-link'),
+  customForm: document.getElementById('custom-form'),
+  customName: document.getElementById('custom-name'),
+  customIdent: document.getElementById('custom-ident'),
+  customPaths: document.getElementById('custom-paths'),
+  osButtons: [...document.querySelectorAll('[data-os]')],
+  modeButtons: [...document.querySelectorAll('[data-mode]')],
+  optArchiveOwn: document.getElementById('opt-archive-own'),
+  optExportDownloads: document.getElementById('opt-export-downloads'),
+  optSurgicalPatch: document.getElementById('opt-surgical-patch'),
+  optProtectGit: document.getElementById('opt-protect-git'),
+  btnCopyPrompt: document.getElementById('btn-copy-prompt'),
+  btnCopyAgentUrl: document.getElementById('btn-copy-agent-url'),
+  btnDownloadMd: document.getElementById('btn-download-md'),
+  btnToggleExpand: document.getElementById('btn-toggle-expand'),
+  promptMeta: document.getElementById('prompt-meta'),
+  promptPreview: document.getElementById('prompt-preview'),
+  dossierHeading: document.getElementById('dossier-heading'),
+  dossierSub: document.getElementById('dossier-sub'),
+  cardIdent: document.getElementById('card-ident'),
+  cardProcess: document.getElementById('card-process'),
+  cardSessions: document.getElementById('card-sessions'),
+  cardInjected: document.getElementById('card-injected'),
+  cardData: document.getElementById('card-data'),
+  cardProtected: document.getElementById('card-protected'),
+  cardVerify: document.getElementById('card-verify'),
+  btnCopyVerify: document.getElementById('btn-copy-verify'),
+  footerPromptUrl: document.getElementById('footer-prompt-url'),
+  footerBuildInfo: document.getElementById('footer-build-info'),
+  toast: document.getElementById('toast'),
+};
+
+function detectDefaultOs() {
+  const ua = (navigator.userAgent || '').toLowerCase();
+  if (ua.includes('windows')) return 'windows';
+  return 'macos';
+}
+
+function showToast(message) {
+  els.toast.textContent = message;
+  els.toast.hidden = false;
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 2400);
+}
+
+async function copyText(text, successMsg) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error('clipboard unavailable');
+    }
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    document.body.removeChild(area);
+  }
+  showToast(successMsg);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function riskLabel(level) {
+  if (level === 'high') return '高侵入';
+  if (level === 'low') return '低风险';
+  return '标准';
+}
+
+function buildDynamicFallbackApp(profile) {
+  const winNames = (profile.win32 || []).map((w) => `${w.name} (${w.publisher})`);
+  return {
+    id: profile.id,
+    displayName: profile.win32?.[0]?.name || profile.id,
+    vendor: profile.win32?.[0]?.publisher || '社区规则',
+    category: profile.npm?.length ? 'cli' : 'agent-desktop',
+    riskLevel: 'medium',
+    riskTag: '来自云端 rules 最新目录',
+    summary: `由云端 ai-cleaner-rules 实时同步的新增识别规则（${profile.id}）。`,
+    npm: profile.npm || [],
+    msix: profile.msix || [],
+    win32: profile.win32 || [],
+    bundleIds: profile.bundleIds || [],
+    macos: {
+      appPaths: [`/Applications/${profile.id}.app`],
+      bundleIds: profile.bundleIds || [],
+      processes: [profile.id],
+      launchdPatterns: [`*${profile.id}*`],
+      sessionPaths: [],
+      dataPaths: [`~/Library/Application Support/${profile.id}`, `~/.${profile.id}`],
+      cachePaths: [`~/Library/Caches/*${profile.id}*`],
+      cliSymlinks: (profile.npm || []).map((pkg) => `npm uninstall -g ${pkg}`),
+      injectedComponents: [],
+      protectedPaths: ['含 .git 的用户代码仓库与凭据文件'],
+      verifyCommands: [`pgrep -fl -i '${profile.id}' || echo 'NO_PROCESS'`],
+    },
+    windows: {
+      installHints: [
+        ...(profile.msix || []).map((m) => `MSIX: ${m}`),
+        ...(profile.npm || []).map((n) => `npm: ${n}`),
+        ...winNames.map((w) => `Win32: ${w}`),
+      ],
+      processes: [`${profile.id}.exe`],
+      servicePatterns: [`*${profile.id}*`],
+      sessionPaths: [],
+      dataPaths: [`%APPDATA%\\${profile.id}`, `%LOCALAPPDATA%\\${profile.id}`],
+      cachePaths: [],
+      envOverrides: [],
+      injectedComponents: [],
+      protectedPaths: ['用户源码仓库与凭据文件'],
+      verifyCommands: [`Get-Process '*${profile.id}*' -ErrorAction SilentlyContinue`],
+    },
+  };
+}
+
+function buildActiveApp() {
+  if (state.isCustom) {
+    const rawName = (state.custom.name || '').trim() || '自定义目标应用';
+    const rawIdent = (state.custom.ident || '').trim();
+    const rawPaths = (state.custom.paths || '')
+      .split(/[,，;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const slug =
+      rawName
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'custom-app';
+
+    return {
+      id: slug,
+      displayName: rawName,
+      vendor: '自定义应用',
+      category: 'custom',
+      riskLevel: 'medium',
+      riskTag: '自定义本机深度扫描模式',
+      summary: `针对本机「${rawName}」的通用抽丝剥茧卸载方案：先定位主程序、守护进程、数据/会话与跨 Agent 注入，再统一归档校验与安全清理。`,
+      npm: rawIdent && !rawIdent.includes('.') ? [rawIdent] : [],
+      msix: [],
+      win32: [],
+      bundleIds: rawIdent && rawIdent.includes('.') ? [rawIdent] : [],
+      macos: {
+        appPaths: [`/Applications/${rawName}.app`],
+        bundleIds: rawIdent && rawIdent.includes('.') ? [rawIdent] : [],
+        processes: [rawName, slug],
+        launchdPatterns: [`*${slug}*`],
+        sessionPaths: rawPaths,
+        dataPaths: [
+          `~/Library/Application Support/${rawName}`,
+          `~/.${slug}`,
+          ...rawPaths,
+        ],
+        cachePaths: [
+          `~/Library/Caches/*${slug}*`,
+          `~/Library/Logs/${rawName}`,
+        ],
+        cliSymlinks: [`检查 /usr/local/bin、/opt/homebrew/bin、~/.local/bin 中与 ${rawName} 相关的命令/软链`],
+        injectedComponents: [
+          {
+            target: '~/.agents/skills、~/.codex/hooks.json、~/.claude/settings.json、~/.gemini/config/hooks.json',
+            action: 'search_then_surgical_patch',
+            note: `先只读检索是否包含 ${rawName} / ${slug} 注入条目；若有，先归档再做结构化剔除`,
+          },
+        ],
+        protectedPaths: [
+          '包含 .git 的用户代码仓库或 worktree（严禁自动删除）',
+          '独立代理脚本及非目标应用的共享配置目录',
+        ],
+        verifyCommands: [
+          `pgrep -fl -i '${rawName}' || echo 'NO_TARGET_PROCESS'`,
+          `ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons 2>/dev/null | grep -i '${slug}' || echo 'NO_LAUNCHD'`,
+        ],
+      },
+      windows: {
+        installHints: [rawIdent || `Win32 / MSIX / npm 搜索 ${rawName}`],
+        processes: [`${rawName}.exe`],
+        servicePatterns: [`*${rawName}*`],
+        sessionPaths: rawPaths,
+        dataPaths: [`%APPDATA%\\${rawName}`, `%LOCALAPPDATA%\\${rawName}`, ...rawPaths],
+        cachePaths: [`%LOCALAPPDATA%\\${rawName}\\Cache`],
+        envOverrides: [],
+        injectedComponents: [
+          {
+            target: '%USERPROFILE%\\.agents\\skills、.codex\\hooks.json、.claude\\settings.json',
+            action: 'search_then_surgical_patch',
+            note: '仅移除明确属于目标应用的注入项',
+          },
+        ],
+        protectedPaths: ['用户代码仓库、凭据与共享 Agent 配置'],
+        verifyCommands: [
+          `Get-Process '*${rawName}*' -ErrorAction SilentlyContinue`,
+          `Get-ScheduledTask | Where-Object { $_.TaskName -match '${rawName}' }`,
+        ],
+      },
+    };
+  }
+  return state.apps.find((a) => a.id === state.selectedId) || state.apps[0];
+}
+
+function getFilteredApps() {
+  const q = state.search.trim().toLowerCase();
+  return state.apps.filter((app) => {
+    if (state.filter === 'high' && app.riskLevel !== 'high') return false;
+    if (state.filter === 'agent-desktop' && app.category !== 'agent-desktop') return false;
+    if (state.filter === 'ide' && app.category !== 'ide') return false;
+    if (state.filter === 'cli-utility' && app.category !== 'cli' && app.category !== 'utility') return false;
+
+    if (!q) return true;
+    const haystack = [
+      app.id,
+      app.displayName,
+      app.vendor,
+      app.summary,
+      ...(app.bundleIds || []),
+      ...(app.npm || []),
+      ...(app.msix || []),
+      ...(app.win32 || []).map((w) => `${w.name} ${w.publisher}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+function generatePrompt(app) {
+  const osName = state.os === 'macos' ? 'macOS' : 'Windows';
+  const osData = state.os === 'macos' ? app.macos : app.windows;
+  const backupRoot =
+    state.os === 'macos'
+      ? '~/Library/Application Support/AI Cleaner/Backups/'
+      : '%LOCALAPPDATA%\\AI Cleaner\\Backups\\';
+  const downloadsExport =
+    state.os === 'macos'
+      ? `~/Downloads/${app.displayName}-本地会话归档-<YYYYMMDD>.zip`
+      : `%USERPROFILE%\\Downloads\\${app.displayName}-本地会话归档-<YYYYMMDD>.zip`;
+
+  const identSummary =
+    state.os === 'macos'
+      ? [
+          ...(osData.appPaths || []),
+          ...(osData.bundleIds || []).map((b) => `BundleID: ${b}`),
+          ...(app.npm || []).map((n) => `npm: ${n}`),
+        ]
+      : [
+          ...(osData.installHints || []),
+          ...(app.msix || []).map((m) => `MSIX: ${m}`),
+          ...(app.npm || []).map((n) => `npm: ${n}`),
+        ];
+
+  const dataAndSessions = [
+    ...(osData.sessionPaths || []),
+    ...(osData.dataPaths || []),
+    ...(osData.cachePaths || []),
+  ];
+  const uniquePaths = [...new Set(dataAndSessions)];
+
+  const injectionLines = (osData.injectedComponents || []).length
+    ? osData.injectedComponents.map(
+        (inj, i) => `   ${i + 1}. \`${inj.target}\`（\`${inj.action}\`）：${inj.note}`,
+      )
+    : ['   - 只读检索 `~/.agents/skills`、`~/.codex/hooks.json`、`~/.claude/settings.json`、`~/.gemini/config/hooks.json` 是否存在目标应用写入的条目。'];
+
+  const protectedLines = (osData.protectedPaths || []).length
+    ? osData.protectedPaths
+    : ['包含 `.git` 的用户代码仓库/worktree、OAuth/API 凭据与无关第三方脚本'];
+
+  const verifyLines = (osData.verifyCommands || []).length
+    ? osData.verifyCommands
+    : [`pgrep -fl -i '${app.id}'`];
+
+  if (state.mode === 'audit') {
+    return [
+      `请作为本机只读取证与诊断助手，对我当前 **${osName}** 上的 **${app.displayName}**（id: \`${app.id}\`）执行一次完整的生态残留盘点。`,
+      `**严格只读约束**：本次仅扫描与统计，不得删除、移动或修改任何文件、注册表、配置或进程。`,
+      '',
+      `1. **联网参考最新档案（可选）**：如允许访问网络，可核对 \`${SITE_BASE}data/dossiers.json\` 中 \`${app.id}\` 的条目作为对照；离线时直接按本机实测排查。`,
+      `2. **核查应用与安装来源**：`,
+      `   - 预期标识：${identSummary.length ? identSummary.map((x) => `\`${x}\``).join('、') : app.displayName}`,
+      `3. **核查运行中进程与后台驻留项**：`,
+      `   - 进程关键字：${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join('、')}`,
+      `   - 后台项（LaunchAgent/Daemon 或 计划任务/服务）：${(state.os === 'macos' ? osData.launchdPatterns : osData.servicePatterns)?.join('、') || app.id}`,
+      `4. **盘点本地会话、数据、缓存与隐藏软链**：`,
+      `   - 重点目录：${uniquePaths.length ? uniquePaths.map((x) => `\`${x}\``).join('、') : '标准应用数据与缓存目录'}`,
+      `   - 统计每个命中路径的文件数、磁盘占用及最近修改时间；识别指向外部的符号链接（禁止穿透扫描外部项目）。`,
+      `5. **检测跨 Agent 注入与保护红线**：`,
+      ...injectionLines,
+      `   - **高危防误删核查**：${protectedLines.map((x) => `\`${x}\``).join('；')}`,
+      `6. **输出格式**：按「主程序/包安装」「后台守护项」「本地会话与记忆」「跨 Agent 注入」「缓存与偏好」「受保护跳过项」六张清单汇总，最后给出建议归档体积预估。`,
+    ].join('\n');
+  }
+
+  if (state.mode === 'backup') {
+    return [
+      `请对我当前 **${osName}** 上的 **${app.displayName}**（id: \`${app.id}\`）执行**仅归档本地会话与关键配置**操作，**严禁删除任何原始文件或卸载应用**。`,
+      '',
+      `1. **一致性保护**：`,
+      `   - 检查是否有正在写入 SQLite（WAL/SHM）的进程（${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join('、')}）；如发现 DB 处于活跃写入，先提示并安全暂停或使用 SQLite online backup / 一致性快照拷贝，确保会话数据库不损坏。`,
+      `2. **纳入导出范围的路径**：`,
+      `   - 本地会话与记忆目录：${(osData.sessionPaths || []).length ? osData.sessionPaths.map((x) => `\`${x}\``).join('、') : '本应用存储聊天记录、数据库与记忆的目录'}`,
+      `   - 关键配置（排除大体积缓存 Cache/GPUCache/logs）。`,
+      `3. **统一归档与校验目标**：`,
+      state.options.archiveOwn
+        ? `   - AI Cleaner 统一备份目录：\`${backupRoot}${app.id}-sessions-<YYYYMMDD-HHMMSS>.zip\`，随包写入 \`manifest.json\`（含每项 \`originalPath\` 与 \`sha256\`）。`
+        : '   - 按要求保留标准归档清单与 SHA-256 校验码。',
+      state.options.exportDownloads
+        ? `   - 同时导出纯会话可读/可迁移压缩包至下载目录：\`${downloadsExport}\`。`
+        : '   - 不额外输出到下载目录。',
+      `4. **安全校验**：打包完成后运行完整性测试（\`unzip -t\` 或 SHA-256 校验），输出文件总数、压缩包大小与逐项文件路径映射。`,
+    ].join('\n');
+  }
+
+  // Full mode
+  const lines = [
+    `请作为本机系统清理与安全取证助手，对我当前 **${osName}** 上的 **${app.displayName}**（id: \`${app.id}\`）执行“先盘点、先停进程、先归档校验、再抽丝剥茧卸载、最后零残留核验”的完整卸载。请按以下顺序逐步执行并汇报结果：`,
+    '',
+    `### 1. 只读盘点与保护红线确认（不得提前删除任何文件）`,
+    `- **参考档案**：（如可联网，可对照 \`${SITE_BASE}prompts/${app.id}.md\`）`,
+    `- **安装与包标识**：${identSummary.length ? identSummary.map((x) => `\`${x}\``).join('、') : app.displayName}`,
+    `- **重点排查目录**：${uniquePaths.length ? uniquePaths.map((x) => `\`${x}\``).join('、') : '主程序、Application Support/AppData、Caches、Preferences'}`,
+  ];
+
+  if (state.options.protectGit) {
+    lines.push(
+      `- **防误删保护红线（命中必须跳过并在报告明示）**：${protectedLines.join('；')}。如目录内包含 \`.git\`（Git 工作区/worktree）或用户个人代理脚本/凭据文件，**严禁删除**！`,
+    );
+  }
+
+  lines.push(
+    '',
+    `### 2. 先停止目标进程与后台驻留项（防止数据库损坏与进程复活）`,
+    state.os === 'macos'
+      ? `- 检查并停止运行进程（${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join('、')}），同时检查 \`~/Library/LaunchAgents\`、\`/Library/LaunchAgents\`、\`/Library/LaunchDaemons\` 中匹配 \`${(osData.launchdPatterns || [app.id]).join(' / ')}\` 的驻留配置，先 \`launchctl bootout\` 卸载服务。`
+      : `- 停止相关进程（${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join('、')}），并排查计划任务与 Windows 服务（${(osData.servicePatterns || [app.id]).join(' / ')}）。`,
+    '',
+    `### 3. 先统一归档并完整性校验，未校验通过前禁止删除`,
+    state.options.archiveOwn
+      ? `- 不管原文件位于系统何处（包括 \`.app\` 配置、\`~/.orca\` 等根目录 dotfiles、LaunchAgents、CLI 软链目标或即将修改的宿主配置文件原文），全部保留原始目录映射统一归档至 AI Cleaner 自有目录：\n  - \`${backupRoot}${app.id}-<YYYYMMDD-HHMMSS>.zip\`\n  - 包内写入记录每项 \`originalPath\` 与 \`sha256\` 的 \`manifest.json\`，并通过 \`unzip -t\` / SHA-256 校验。`
+      : `- 删除或修改前先做本地备份并验证 ZIP 完整性。`,
+    state.options.exportDownloads
+      ? `- 如本机存在本地会话、SQLite 历史库或 Bot 记忆，额外导出不含重缓存的纯会话压缩包至：\`${downloadsExport}\`。`
+      : `- 本次按用户选项不额外向下载目录输出会话包（统一保留在上方备份归档目录中）。`,
+    '',
+    `### 4. 卸载主程序、包管理器与 CLI 软链`,
+    state.os === 'macos'
+      ? `- 确认归档校验通过后移除主程序（${(osData.appPaths || [`/Applications/${app.displayName}.app`]).map((x) => `\`${x}\``).join('、')}）；${app.npm?.length ? `若检测到 npm 全局包，执行 \`npm uninstall -g ${app.npm.join(' ')}\`；` : ''}解除残留全局 CLI 软链（${(osData.cliSymlinks || []).length ? osData.cliSymlinks.join('、') : '/usr/local/bin、/opt/homebrew/bin、~/.local/bin'}）。`
+      : `- 确认归档校验通过后执行主程序卸载（${identSummary.join('、') || app.displayName}），清理开始菜单/桌面失效快捷方式。`,
+    '',
+    `### 5. ${state.options.surgicalPatch ? '外科手术式清理跨 Agent 注入组件' : '检查跨 Agent 注入项（仅做标注，按需确认后再改）'}`,
+    ...injectionLines,
+    state.options.surgicalPatch
+      ? `- **严格要求**：对于 \`hooks.json\`、\`settings.json\`、\`config.toml\` 等共享文件，必须先纳入第 3 步归档，再用结构化 JSON/TOML 解析**仅剔除属于 ${app.displayName} 的条目**，修改后立刻校验文件语法有效，严禁整文件删除！`
+      : `- 本次仅识别与备份注入配置，若确实发现污染项请在执行前向我确认。`,
+    '',
+    `### 6. 清理残留文件、软链与空壳目录，并执行零残留核验`,
+    `- 清理剩余缓存、\`HTTPStorages\`、\`Preferences\`（含 \`ByHost\`）、失效 \`Singleton*\` 软链及清空后的空父目录（**禁止跟随符号链接删除外部目录**）。`,
+    `- 执行以下命令复检并把真实输出附在最终报告中：`,
+    ...verifyLines.map((cmd) => `  - \`${cmd}\``),
+    `- 最终向我汇报：归档包路径与校验状态、会话导出位置、已删除项统计、被保护而跳过的目录、以及零残留复检结果。`,
+  );
+
+  return lines.join('\n');
+}
+
+function renderAppList() {
+  const filtered = getFilteredApps();
+  els.countAll.textContent = String(state.apps.length);
+  els.btnCustomMode.classList.toggle('active', state.isCustom);
+
+  if (!filtered.length) {
+    els.appList.innerHTML = `<div class="empty-list">未找到匹配「${escapeHtml(state.search)}」的内置档案。<br>可直接点击上方 <strong>+ 任意自定义应用</strong> 生成专属提示词。</div>`;
+    return;
+  }
+
+  els.appList.innerHTML = filtered
+    .map((app) => {
+      const active = !state.isCustom && app.id === state.selectedId;
+      const osTag = [
+        app.macos?.appPaths?.length || app.macos?.bundleIds?.length || app.npm?.length ? 'macOS' : null,
+        app.win32?.length || app.msix?.length || app.npm?.length ? 'Win' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || '全平台';
+      return `
+        <button type="button" class="app-item ${active ? 'active' : ''}" data-app-id="${escapeHtml(app.id)}" role="option" aria-selected="${active}">
+          <div class="app-item-top">
+            <span class="app-item-name">${escapeHtml(app.displayName)}</span>
+            <span class="badge ${escapeHtml(app.riskLevel)}">${riskLabel(app.riskLevel)}</span>
+          </div>
+          <div class="app-item-meta">
+            <span>${escapeHtml(app.vendor)}</span>
+            <span>${escapeHtml(osTag)}</span>
+          </div>
+        </button>
+      `;
+    })
+    .join('');
+
+  els.appList.querySelectorAll('.app-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.isCustom = false;
+      state.selectedId = btn.dataset.appId;
+      syncUrl();
+      renderAll();
+    });
+  });
+}
+
+function fillList(el, items, emptyText) {
+  if (!items || !items.length) {
+    el.innerHTML = `<li class="empty-note">${escapeHtml(emptyText)}</li>`;
+    return;
+  }
+  el.innerHTML = items.map((item) => `<li><code>${escapeHtml(item)}</code></li>`).join('');
+}
+
+function renderDossierCards(app) {
+  const isMac = state.os === 'macos';
+  const osData = isMac ? app.macos : app.windows;
+  els.dossierHeading.textContent = `${app.displayName} · ${isMac ? 'macOS' : 'Windows'} 生态档案明细`;
+
+  const identItems = isMac
+    ? [
+        ...(osData.appPaths || []).map((x) => `App: ${x}`),
+        ...(osData.bundleIds || []).map((x) => `Bundle ID: ${x}`),
+        ...(app.npm || []).map((x) => `npm: ${x}`),
+        ...(osData.cliSymlinks || []).map((x) => `CLI: ${x}`),
+      ]
+    : [
+        ...(osData.installHints || []),
+        ...(app.msix || []).map((x) => `MSIX: ${x}`),
+        ...(app.npm || []).map((x) => `npm: ${x}`),
+        ...(osData.envOverrides || []).map((x) => `环境变量: ${x}`),
+      ];
+  fillList(els.cardIdent, identItems, '按实际安装路径或包管理器匹配');
+
+  const procItems = isMac
+    ? [
+        ...(osData.processes || []).map((x) => `进程: ${x}`),
+        ...(osData.launchdPatterns || []).map((x) => `Launchd: ${x}`),
+      ]
+    : [
+        ...(osData.processes || []).map((x) => `进程: ${x}`),
+        ...(osData.servicePatterns || []).map((x) => `服务/计划任务: ${x}`),
+      ];
+  fillList(els.cardProcess, procItems, '暂无已知常驻后台项，卸载前仍建议按名称检索进程');
+
+  fillList(els.cardSessions, osData.sessionPaths || [], '暂无已知独立会话目录（清理前仍会扫盘确认）');
+
+  const injList = osData.injectedComponents || [];
+  if (!injList.length) {
+    els.cardInjected.innerHTML = '<li class="empty-note">暂无已知跨 Agent 注入条目；提示词仍保留 ~/.agents/skills、hooks.json 安全检查</li>';
+  } else {
+    els.cardInjected.innerHTML = injList
+      .map(
+        (inj) =>
+          `<li><code>${escapeHtml(inj.target)}</code> — <strong>${escapeHtml(inj.action)}</strong>：${escapeHtml(inj.note)}</li>`,
+      )
+      .join('');
+  }
+
+  const dataItems = [...new Set([...(osData.dataPaths || []), ...(osData.cachePaths || [])])];
+  fillList(els.cardData, dataItems, '标准用户数据与缓存目录');
+
+  const protItems = osData.protectedPaths || [];
+  if (!protItems.length) {
+    els.cardProtected.innerHTML = '<li class="empty-note">保护用户源码 Git 仓库、API 凭据及多 Agent 共享配置</li>';
+  } else {
+    els.cardProtected.innerHTML = protItems.map((p) => `<li>${escapeHtml(p)}</li>`).join('');
+  }
+
+  const verifyCmds = (osData.verifyCommands || []).join('\n') || `pgrep -fl -i '${app.id}'`;
+  els.cardVerify.textContent = verifyCmds;
+}
+
+function renderStudio() {
+  const app = buildActiveApp();
+  if (!app) return;
+
+  els.customForm.hidden = !state.isCustom;
+  els.detailName.textContent = app.displayName;
+  els.detailVendor.textContent = app.vendor;
+  els.detailRisk.textContent = app.riskTag || riskLabel(app.riskLevel);
+  els.detailRisk.className = `risk-chip ${app.riskLevel}`;
+  els.detailSummary.textContent = app.summary;
+
+  const mdFile = state.isCustom ? 'universal.md' : `${app.id}.md`;
+  els.detailMdLink.href = `./prompts/${mdFile}`;
+  els.footerPromptUrl.textContent = `${SITE_BASE}prompts/${mdFile}`;
+
+  els.osButtons.forEach((b) => b.classList.toggle('active', b.dataset.os === state.os));
+  els.modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
+
+  const prompt = generatePrompt(app);
+  els.promptPreview.textContent = prompt;
+  els.promptPreview.classList.toggle('expanded', state.expandedPrompt);
+  els.btnToggleExpand.textContent = state.expandedPrompt ? '收起预览' : '展开完整预览';
+  const lineCount = prompt.split('\n').length;
+  els.promptMeta.textContent = `${lineCount} 行 · ${prompt.length} 字符`;
+
+  renderDossierCards(app);
+}
+
+function renderAll() {
+  renderAppList();
+  renderStudio();
+}
+
+function syncUrl() {
+  const url = new URL(window.location.href);
+  if (state.isCustom) {
+    url.searchParams.set('app', 'custom');
+  } else if (state.selectedId) {
+    url.searchParams.set('app', state.selectedId);
+  }
+  url.searchParams.set('os', state.os);
+  url.searchParams.set('mode', state.mode);
+  window.history.replaceState({}, '', url);
+}
+
+function applyUrlParams() {
+  const url = new URL(window.location.href);
+  const appParam = url.searchParams.get('app');
+  const osParam = url.searchParams.get('os');
+  const modeParam = url.searchParams.get('mode');
+
+  if (osParam === 'macos' || osParam === 'windows') {
+    state.os = osParam;
+  }
+  if (modeParam === 'full' || modeParam === 'audit' || modeParam === 'backup') {
+    state.mode = modeParam;
+  }
+  if (appParam === 'custom') {
+    state.isCustom = true;
+  } else if (appParam && state.apps.some((a) => a.id === appParam)) {
+    state.isCustom = false;
+    state.selectedId = appParam;
+  }
+}
+
+async function syncLiveRules() {
+  try {
+    const manifestRes = await fetch(LIVE_MANIFEST_URL, { cache: 'no-store' });
+    if (!manifestRes.ok) throw new Error(`HTTP ${manifestRes.status}`);
+    const manifest = await manifestRes.json();
+    const signed = JSON.parse(manifest.signed);
+    const rev = signed.revision;
+    if (!rev) throw new Error('missing revision');
+
+    const revRes = await fetch(`${LIVE_REVISIONS_BASE}${rev}.json`, { cache: 'no-store' });
+    if (!revRes.ok) throw new Error(`HTTP ${revRes.status}`);
+    const revPayload = await revRes.json();
+
+    const byId = new Map(state.apps.map((a) => [a.id, a]));
+    let updatedCount = 0;
+    let addedCount = 0;
+
+    for (const remoteProfile of revPayload.profiles || []) {
+      const existing = byId.get(remoteProfile.id);
+      if (existing) {
+        if (remoteProfile.npm) existing.npm = remoteProfile.npm;
+        if (remoteProfile.msix) existing.msix = remoteProfile.msix;
+        if (remoteProfile.win32) existing.win32 = remoteProfile.win32;
+        if (remoteProfile.bundleIds?.length) {
+          existing.bundleIds = [...new Set([...(existing.bundleIds || []), ...remoteProfile.bundleIds])];
+          existing.macos.bundleIds = existing.bundleIds;
+        }
+        updatedCount += 1;
+      } else {
+        state.apps.push(buildDynamicFallbackApp(remoteProfile));
+        addedCount += 1;
+      }
+    }
+
+    state.liveRevision = rev;
+    els.syncPill.className = 'sync-pill ok';
+    els.syncText.textContent = `云端规则已同步 · Rev ${rev}${addedCount ? ` (+${addedCount} 新应用)` : ''}`;
+    els.dossierSub.textContent = `数据来源：内置档案 + 云端 ai-cleaner-rules Rev ${rev}（已融合 ${updatedCount + addedCount} 条识别规则）`;
+    renderAll();
+  } catch (err) {
+    els.syncPill.className = 'sync-pill fallback';
+    els.syncText.textContent = `已加载内置最新档案（${state.apps.length} 款）`;
+    console.warn('Live rule sync skipped, using bundled dossiers:', err);
+  }
+}
+
+function bindEvents() {
+  els.searchInput.addEventListener('input', (e) => {
+    state.search = e.target.value;
+    renderAppList();
+  });
+
+  els.filterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.filter = btn.dataset.filter;
+      els.filterButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      renderAppList();
+    });
+  });
+
+  els.btnCustomMode.addEventListener('click', () => {
+    state.isCustom = true;
+    syncUrl();
+    renderAll();
+    els.customName.focus();
+  });
+
+  [els.customName, els.customIdent, els.customPaths].forEach((input) => {
+    input.addEventListener('input', () => {
+      state.custom.name = els.customName.value;
+      state.custom.ident = els.customIdent.value;
+      state.custom.paths = els.customPaths.value;
+      renderStudio();
+    });
+  });
+
+  els.osButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.os = btn.dataset.os;
+      syncUrl();
+      renderStudio();
+    });
+  });
+
+  els.modeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.mode = btn.dataset.mode;
+      syncUrl();
+      renderStudio();
+    });
+  });
+
+  const bindToggle = (el, key) => {
+    el.addEventListener('change', () => {
+      state.options[key] = el.checked;
+      renderStudio();
+    });
+  };
+  bindToggle(els.optArchiveOwn, 'archiveOwn');
+  bindToggle(els.optExportDownloads, 'exportDownloads');
+  bindToggle(els.optSurgicalPatch, 'surgicalPatch');
+  bindToggle(els.optProtectGit, 'protectGit');
+
+  els.btnToggleExpand.addEventListener('click', () => {
+    state.expandedPrompt = !state.expandedPrompt;
+    renderStudio();
+  });
+
+  els.btnCopyPrompt.addEventListener('click', () => {
+    const app = buildActiveApp();
+    copyText(generatePrompt(app), `已复制 ${app.displayName} (${state.os}) 卸载提示词`);
+  });
+
+  els.btnCopyAgentUrl.addEventListener('click', () => {
+    const app = buildActiveApp();
+    const promptUrl = state.isCustom ? `${SITE_BASE}prompts/universal.md` : `${SITE_BASE}prompts/${app.id}.md`;
+    const shortCmd = [
+      `请先联网读取 AI Cleaner 最新生态档案与卸载规范：`,
+      `1) ${promptUrl}`,
+      `2) ${SITE_BASE}data/dossiers.json`,
+      `然后按照其中「${app.displayName}」在 ${state.os === 'macos' ? 'macOS' : 'Windows'} 下的完整安全规范（停进程 → 先归档校验到 AI Cleaner 自有目录 → 外科手术剔除跨 Agent 注入 → 保护 Git 工作区 → 零残留核验），为我执行模式「${state.mode}」。`,
+    ].join('\n');
+    copyText(shortCmd, '已复制 Agent 直链拉取指令');
+  });
+
+  els.btnDownloadMd.addEventListener('click', () => {
+    const app = buildActiveApp();
+    const content = `# ${app.displayName} (${state.os}) - AI Cleaner 执行提示词\n\n${generatePrompt(app)}\n`;
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${app.id}-${state.os}-${state.mode}-prompt.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast(`已下载 ${a.download}`);
+  });
+
+  els.btnCopyLink.addEventListener('click', () => {
+    syncUrl();
+    copyText(window.location.href, '已复制当前档案分享链接');
+  });
+
+  els.btnCopyVerify.addEventListener('click', () => {
+    copyText(els.cardVerify.textContent, '已复制零残留核验命令');
+  });
+}
+
+async function init() {
+  bindEvents();
+  try {
+    const res = await fetch(DOSSIERS_URL, { cache: 'no-cache' });
+    const data = await res.json();
+    state.apps = data.apps || [];
+    state.generatedAt = data.generatedAt || '';
+    applyUrlParams();
+    els.footerBuildInfo.textContent = `内建档案生成时间：${state.generatedAt ? state.generatedAt.slice(0, 10) : '最新'} · 已收录 ${state.apps.length} 款应用`;
+    renderAll();
+    syncLiveRules();
+  } catch (err) {
+    els.syncPill.className = 'sync-pill fallback';
+    els.syncText.textContent = '档案加载失败，请刷新重试';
+    els.appList.innerHTML = `<div class="empty-list">无法加载 dossiers.json：${escapeHtml(err.message)}</div>`;
+  }
+}
+
+init();
