@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Cleaner · 最新应用生态档案与一键安全卸载提示词</title>
-  <meta name="description" content="无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、跨 Agent 注入识别规则，并一键复制安全卸载与恢复回滚提示词交给本机 AI Agent 执行。">
+  <title>AI Cleaner · 生态档案与提示词工作台</title>
+  <meta name="description" content="无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、安全卸载、只读体检与归档恢复提示词。">
   <link rel="icon" type="image/svg+xml" href="./assets/clasp.svg">
   <link rel="alternate icon" type="image/png" href="./assets/icon.png">
   <link rel="stylesheet" href="./styles.css">
@@ -12,262 +12,221 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="./">
-        <img src="./assets/icon.png" alt="AI Cleaner" width="28" height="28">
-        <div>
+      <div class="brand-group">
+        <a class="brand" href="./">
+          <img src="./assets/icon.png" alt="AI Cleaner" width="24" height="24">
           <span class="brand-name">AI Cleaner</span>
-          <span class="brand-sub">生态档案、提示词与安全恢复工作台</span>
-        </div>
-      </a>
-
-      <div class="topbar-right">
+        </a>
         <span id="sync-status" class="sync-pill loading" title="实时同步 ai-cleaner-rules v2 统一档案与 v1 签名规则库">
           <span class="dot" aria-hidden="true"></span>
-          <span id="sync-status-text">云端规则同步中…</span>
+          <span id="sync-status-text">同步中…</span>
         </span>
-        <nav class="top-links" aria-label="快捷入口">
-          <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
-          <a href="./skill/SKILL.md" target="_blank" rel="noopener">Agent Skill</a>
-          <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener">投稿新档案</a>
-          <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
-          <a class="nav-cta" href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">下载桌面端</a>
-        </nav>
       </div>
+
+      <nav class="top-links" aria-label="快捷操作与入口">
+        <button type="button" id="btn-copy-skill" class="top-btn" title="复制安装官方 ai-cleaner Agent Skill 的单行命令">复制 Skill 安装命令</button>
+        <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
+        <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">桌面端</a>
+      </nav>
     </div>
   </header>
 
-  <section class="hero">
-    <div class="hero-inner">
-      <div class="hero-copy">
-        <h1>无需下载客户端，一键获取 AI 应用最新档案、安全卸载与归档回滚提示词</h1>
-        <p>覆盖会话目录、后台守护进程、跨 Agent 注入 Hooks / Skills 与防误删红线——直接复制提示词给 <strong>Codex / Claude Code / Antigravity / Cursor</strong>，先归档校验再抽丝剥茧卸载或安全恢复。</p>
-      </div>
-      <ol class="hero-steps" aria-label="使用步骤">
-        <li><span class="step-no">1</span>选择目标应用或自定义</li>
-        <li><span class="step-no">2</span>设定系统、模式与安全开关</li>
-        <li><span class="step-no">3</span>复制给 Agent 或跑单行体检</li>
-      </ol>
-    </div>
-  </section>
-
-  <section class="skill-strip" aria-label="安装官方 Agent Skill">
-    <div class="skill-strip-inner">
-      <div class="skill-strip-copy">
-        <span class="skill-pill">官方 Agent Skill</span>
-        <span>安装后无需打开网页，在 Codex / Claude Code / Antigravity 直接说「用 ai-cleaner 卸载 XX」或「恢复 XX 归档」即可自动拉取最新档案。</span>
-      </div>
-      <div class="skill-strip-cmd">
-        <code id="skill-install-cmd">mkdir -p ~/.agents/skills/ai-cleaner && curl -fsSL https://down1982.github.io/ai-cleaner/skill/SKILL.md -o ~/.agents/skills/ai-cleaner/SKILL.md</code>
-        <button type="button" id="btn-copy-skill" class="mini-btn">复制安装命令</button>
-        <a class="mini-link" href="./skill/SKILL.md" target="_blank" rel="noopener">查看 SKILL.md ↗</a>
-      </div>
-    </div>
-  </section>
-
   <main class="workbench">
-    <aside class="directory" aria-label="AI 应用生态目录">
+    <aside class="directory" aria-label="AI 应用目录">
       <div class="dir-head">
         <div class="search-box">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="7"></circle>
             <path d="m20 20-3.5-3.5"></path>
           </svg>
-          <input id="search-input" type="search" placeholder="搜索应用名、Bundle ID、npm 包…" autocomplete="off" spellcheck="false">
+          <input id="search-input" type="search" placeholder="搜索应用…" autocomplete="off" spellcheck="false">
         </div>
 
         <div class="filter-tabs" role="tablist" aria-label="按分类筛选">
-          <button type="button" class="filter-pill active" data-filter="all">全部 <span id="count-all">0</span></button>
+          <button type="button" class="filter-pill active" data-filter="all">全部</button>
           <button type="button" class="filter-pill" data-filter="high">高侵入</button>
-          <button type="button" class="filter-pill" data-filter="agent-desktop">桌面端</button>
-          <button type="button" class="filter-pill" data-filter="ide">IDE</button>
-          <button type="button" class="filter-pill" data-filter="cli-utility">CLI & 工具</button>
+          <button type="button" class="filter-pill" data-filter="desktop-ide">桌面 &amp; IDE</button>
+          <button type="button" class="filter-pill" data-filter="cli-utility">CLI</button>
         </div>
 
-        <button type="button" id="btn-custom-mode" class="custom-trigger">
-          <span>+ 任意自定义应用（目录外应用）</span>
-        </button>
+        <button type="button" id="btn-custom-mode" class="custom-trigger">+ 自定义应用</button>
       </div>
 
       <div id="app-list" class="app-list" role="listbox" aria-label="已收录应用列表"></div>
     </aside>
 
-    <section class="studio" aria-label="提示词生成与档案详情">
+    <section class="studio" aria-label="提示词与档案工作台">
       <div id="app-header" class="studio-header">
         <div class="studio-title-wrap">
           <div class="studio-title-row">
             <h2 id="detail-name">加载中…</h2>
             <span id="detail-vendor" class="vendor-chip"></span>
-            <span id="detail-risk" class="risk-chip"></span>
+            <span id="detail-risk" class="risk-chip" hidden></span>
           </div>
           <p id="detail-summary" class="studio-summary"></p>
         </div>
         <div class="studio-header-links">
-          <a id="detail-md-link" class="mini-link" href="./prompts/orca.md" target="_blank" rel="noopener">查看原始 .md 档案 ↗</a>
-          <button type="button" id="btn-copy-link" class="mini-btn">复制当前分享链接</button>
+          <a id="detail-md-link" class="mini-link" href="./prompts/orca.md" target="_blank" rel="noopener">原始 .md ↗</a>
+          <button type="button" id="btn-copy-link" class="mini-btn">复制链接</button>
         </div>
       </div>
 
       <div id="custom-form" class="custom-panel" hidden>
-        <div class="custom-panel-head">
-          <strong>自定义本机任意应用</strong>
-          <span class="note">适用于暂未收录在目录中的软件，提示词会指引 Agent 先实测扫描再安全归档卸载。</span>
-        </div>
         <div class="custom-grid">
           <label>
             <span>目标应用名称 *</span>
-            <input id="custom-name" type="text" placeholder="例如：RayCast / Notion / MyAgent" value="自定义目标应用">
+            <input id="custom-name" type="text" placeholder="例如：RayCast / Notion" value="自定义目标应用">
           </label>
           <label>
-            <span>Bundle ID / npm 包 / 可执行文件（可选）</span>
-            <input id="custom-ident" type="text" placeholder="例如：com.example.app 或 @scope/cli">
+            <span>Bundle ID / npm 包（可选）</span>
+            <input id="custom-ident" type="text" placeholder="com.example.app 或 @scope/cli">
           </label>
           <label>
-            <span>已知安装或数据路径补充（可选）</span>
-            <input id="custom-paths" type="text" placeholder="例如：~/Library/Application Support/Example">
+            <span>已知数据路径（可选）</span>
+            <input id="custom-paths" type="text" placeholder="~/Library/Application Support/Example">
           </label>
         </div>
       </div>
 
-      <div class="controls-card">
-        <div class="controls-row">
-          <div class="control-group">
-            <span class="control-label">目标系统</span>
-            <div class="segmented" role="group" aria-label="目标系统">
-              <button type="button" class="seg-btn active" data-os="macos">macOS</button>
-              <button type="button" class="seg-btn" data-os="windows">Windows</button>
-            </div>
+      <div class="studio-card">
+        <div class="controls-bar">
+          <div class="segmented" role="group" aria-label="执行模式">
+            <button type="button" class="seg-btn active" data-mode="full">卸载</button>
+            <button type="button" class="seg-btn" data-mode="audit">体检</button>
+            <button type="button" class="seg-btn" data-mode="backup">备份会话</button>
+            <button type="button" class="seg-btn" data-mode="restore">恢复归档</button>
           </div>
 
-          <div class="control-group">
-            <span class="control-label">执行模式</span>
-            <div class="segmented" role="group" aria-label="执行模式">
-              <button type="button" class="seg-btn active" data-mode="full">完整抽丝剥茧卸载</button>
-              <button type="button" class="seg-btn" data-mode="audit">仅只读体检扫描</button>
-              <button type="button" class="seg-btn" data-mode="backup">仅导出本地会话</button>
-              <button type="button" class="seg-btn" data-mode="restore">从归档安全恢复</button>
-            </div>
+          <div class="segmented" role="group" aria-label="目标系统">
+            <button type="button" class="seg-btn active" data-os="macos">macOS</button>
+            <button type="button" class="seg-btn" data-os="windows">Windows</button>
           </div>
         </div>
 
         <div id="toggles-row" class="toggles-row">
           <label class="toggle-item" data-modes="full backup">
             <input type="checkbox" id="opt-archive-own" checked>
-            <span>删除前统一归档至 AI Cleaner 自有目录（含 manifest &amp; SHA-256）</span>
+            <span>归档至自有目录</span>
           </label>
           <label class="toggle-item" data-modes="full backup">
             <input type="checkbox" id="opt-export-downloads" checked>
-            <span>额外导出纯本地会话压缩包到下载目录</span>
+            <span>导出会话到下载</span>
           </label>
           <label class="toggle-item" data-modes="full">
             <input type="checkbox" id="opt-surgical-patch" checked>
-            <span>外科手术式清理跨 Agent 注入（保留合法 JSON/TOML）</span>
+            <span>修补跨 Agent 注入</span>
           </label>
           <label class="toggle-item" data-modes="full">
             <input type="checkbox" id="opt-protect-git" checked>
-            <span>严格保护 Git 工作区、凭据与多工具共享目录</span>
+            <span>保护 Git 与凭据</span>
           </label>
         </div>
 
+        <div class="prompt-wrap">
+          <div class="prompt-bar">
+            <span id="prompt-meta" class="prompt-meta">0 行 · 0 字</span>
+            <button type="button" id="btn-toggle-expand" class="text-btn">展开</button>
+          </div>
+          <pre id="prompt-preview" class="prompt-preview" tabindex="0"></pre>
+        </div>
+
         <div class="cta-row">
-          <button type="button" id="btn-copy-prompt" class="btn-primary">
-            一键复制完整卸载提示词
-          </button>
-          <button type="button" id="btn-copy-agent-url" class="btn-secondary">
-            复制直链短指令（让 Agent 自行拉取最新档案）
-          </button>
-          <button type="button" id="btn-download-md" class="btn-secondary">
-            下载 .md 提示词
-          </button>
+          <button type="button" id="btn-copy-prompt" class="btn-primary">一键复制完整卸载提示词</button>
+          <button type="button" id="btn-copy-agent-url" class="btn-secondary">复制直链短指令</button>
+          <button type="button" id="btn-download-md" class="btn-secondary">下载 .md</button>
         </div>
       </div>
 
-      <div class="prompt-card">
-        <div class="prompt-card-head">
-          <div class="prompt-card-title">
-            <strong>生成的 Agent 执行提示词预览</strong>
-            <span id="prompt-meta" class="prompt-meta">0 行 · 0 字符</span>
+      <article id="restore-card" class="compact-card restore-card" hidden aria-label="归档路径与 CLI 恢复速查">
+        <div class="compact-card-row">
+          <div class="restore-info">
+            <div class="restore-title">本地归档位置与 CLI 快捷恢复</div>
+            <div id="restore-paths" class="restore-paths"></div>
           </div>
-          <button type="button" id="btn-toggle-expand" class="mini-btn">展开完整预览</button>
+          <button type="button" id="btn-copy-restore-cmd" class="mini-btn">复制恢复命令</button>
         </div>
-        <pre id="prompt-preview" class="prompt-preview" tabindex="0"></pre>
-      </div>
-
-      <article id="oneliner-card" class="verify-card audit-card" aria-label="无需 AI Agent · 复制一行本机只读体检命令">
-        <div class="verify-head">
-          <div>
-            <h4>无需 AI Agent · 一行本机只读体检命令</h4>
-            <span class="note">纯只读命令：不修改、不删除任何文件，直接查看进程、自启项、目录体积与跨 Agent 注入</span>
-          </div>
-          <button type="button" id="btn-copy-oneliner" class="mini-btn">复制一行体检命令</button>
-        </div>
-        <pre id="card-oneliner" class="verify-code"></pre>
+        <pre id="restore-cmd" class="mono-strip"></pre>
       </article>
 
-      <section class="dossier-section" aria-label="结构化生态档案">
-        <div class="section-head">
-          <h3 id="dossier-heading">当前系统生态档案明细</h3>
-          <span id="dossier-sub" class="note">数据来源：内置档案 + 云端 ai-cleaner-rules 实时融合</span>
-        </div>
+      <article id="oneliner-card" class="compact-card oneliner-card" aria-label="一行本机只读体检命令">
+        <details id="oneliner-details">
+          <summary class="compact-summary">
+            <span>无需 AI Agent · 复制一行本机只读体检命令</span>
+            <button type="button" id="btn-copy-oneliner" class="mini-btn">复制命令</button>
+          </summary>
+          <pre id="card-oneliner" class="mono-strip dark"></pre>
+        </details>
+      </article>
 
-        <div class="dossier-grid">
-          <article class="info-card">
-            <h4>识别标识与安装入口</h4>
-            <ul id="card-ident" class="info-list"></ul>
-          </article>
+      <details id="dossier-details" class="dossier-details">
+        <summary class="dossier-summary">
+          <span id="dossier-heading">查看生态档案明细</span>
+          <span id="dossier-sub" class="dossier-sub">内置档案 + 云端同步</span>
+        </summary>
 
-          <article class="info-card">
-            <h4>进程与后台驻留项</h4>
-            <ul id="card-process" class="info-list"></ul>
-          </article>
+        <div class="dossier-body">
+          <div class="dossier-grid">
+            <article class="info-card">
+              <h4>识别标识与安装入口</h4>
+              <ul id="card-ident" class="info-list"></ul>
+            </article>
 
-          <article class="info-card accent-teal">
-            <h4>本地会话与记忆目录</h4>
-            <ul id="card-sessions" class="info-list"></ul>
-          </article>
+            <article class="info-card">
+              <h4>进程与后台驻留项</h4>
+              <ul id="card-process" class="info-list"></ul>
+            </article>
 
-          <article class="info-card accent-danger">
-            <h4>跨 Agent 注入与外科手术修补</h4>
-            <ul id="card-injected" class="info-list"></ul>
-          </article>
+            <article class="info-card accent-teal">
+              <h4>本地会话与记忆目录</h4>
+              <ul id="card-sessions" class="info-list"></ul>
+            </article>
 
-          <article class="info-card">
-            <h4>应用数据、缓存与残留路径</h4>
-            <ul id="card-data" class="info-list"></ul>
-          </article>
+            <article class="info-card accent-danger">
+              <h4>跨 Agent 注入与外科手术修补</h4>
+              <ul id="card-injected" class="info-list"></ul>
+            </article>
 
-          <article class="info-card accent-warn">
-            <h4>防误删保护红线</h4>
-            <ul id="card-protected" class="info-list"></ul>
-          </article>
-        </div>
+            <article class="info-card">
+              <h4>应用数据、缓存与残留路径</h4>
+              <ul id="card-data" class="info-list"></ul>
+            </article>
 
-        <article id="verify-card" class="verify-card">
-          <div class="verify-head">
-            <h4>卸载后零残留取证核验命令</h4>
-            <button type="button" id="btn-copy-verify" class="mini-btn">复制核验命令</button>
+            <article class="info-card accent-warn">
+              <h4>防误删保护红线</h4>
+              <ul id="card-protected" class="info-list"></ul>
+            </article>
           </div>
-          <pre id="card-verify" class="verify-code"></pre>
-        </article>
-      </section>
+
+          <article id="verify-card" class="verify-card">
+            <div class="verify-head">
+              <h4>卸载后零残留核验命令</h4>
+              <button type="button" id="btn-copy-verify" class="mini-btn">复制核验命令</button>
+            </div>
+            <pre id="card-verify" class="mono-strip dark"></pre>
+          </article>
+        </div>
+      </details>
     </section>
   </main>
 
   <footer class="footer">
     <div class="footer-inner">
-      <div class="footer-col">
-        <strong>AI Agent 直读端点（无需浏览网页即可拉取）</strong>
-        <div class="endpoint-chips">
-          <code>https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json</code>
-          <code>https://down1982.github.io/ai-cleaner/data/dossiers.json</code>
-          <code>https://down1982.github.io/ai-cleaner/skill/SKILL.md</code>
-          <code id="footer-prompt-url">https://down1982.github.io/ai-cleaner/prompts/orca.md</code>
-          <code>https://down1982.github.io/ai-cleaner/llms.txt</code>
-        </div>
+      <div class="footer-links">
+        <span class="footer-label">Agent 直连：</span>
+        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener">v2 云端档案</a>
+        <span>·</span>
+        <a href="./data/dossiers.json" target="_blank" rel="noopener">本地 JSON</a>
+        <span>·</span>
+        <a href="./skill/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
+        <span>·</span>
+        <a href="./llms.txt" target="_blank" rel="noopener">llms.txt</a>
+        <span>·</span>
+        <a id="footer-prompt-link" href="./prompts/orca.md" target="_blank" rel="noopener">当前 .md</a>
+        <span>·</span>
+        <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener">投稿新档案</a>
       </div>
-      <div class="footer-meta">
-        <span>本地统一归档目录：macOS <code>~/Library/Application Support/AI Cleaner/Backups/</code> ｜ Windows <code>%LOCALAPPDATA%\AI Cleaner\Backups\</code></span>
-        <span id="footer-build-info">档案加载中…</span>
-      </div>
+      <span id="footer-build-info" class="footer-meta">加载中…</span>
     </div>
   </footer>
 

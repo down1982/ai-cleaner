@@ -5,6 +5,13 @@ const LIVE_REVISIONS_BASE = 'https://down1982.github.io/ai-cleaner-rules/v1/rule
 const SITE_BASE = 'https://down1982.github.io/ai-cleaner/';
 const ISSUE_BASE = 'https://github.com/down1982/ai-cleaner/issues/new';
 
+const MODE_CTA_LABELS = {
+  full: '一键复制完整卸载提示词',
+  audit: '一键复制只读体检提示词',
+  backup: '一键复制会话导出提示词',
+  restore: '一键复制安全恢复提示词',
+};
+
 const state = {
   apps: [],
   generatedAt: '',
@@ -15,6 +22,7 @@ const state = {
   isCustom: false,
   os: detectDefaultOs(),
   mode: 'full',
+  lastDossierMode: null,
   filter: 'all',
   search: '',
   expandedPrompt: false,
@@ -34,11 +42,9 @@ const state = {
 const els = {
   syncPill: document.getElementById('sync-status'),
   syncText: document.getElementById('sync-status-text'),
-  skillInstallCmd: document.getElementById('skill-install-cmd'),
   btnCopySkill: document.getElementById('btn-copy-skill'),
   searchInput: document.getElementById('search-input'),
   filterButtons: [...document.querySelectorAll('.filter-pill')],
-  countAll: document.getElementById('count-all'),
   btnCustomMode: document.getElementById('btn-custom-mode'),
   appList: document.getElementById('app-list'),
   detailName: document.getElementById('detail-name'),
@@ -65,9 +71,15 @@ const els = {
   btnToggleExpand: document.getElementById('btn-toggle-expand'),
   promptMeta: document.getElementById('prompt-meta'),
   promptPreview: document.getElementById('prompt-preview'),
+  restoreCard: document.getElementById('restore-card'),
+  restorePaths: document.getElementById('restore-paths'),
+  restoreCmd: document.getElementById('restore-cmd'),
+  btnCopyRestoreCmd: document.getElementById('btn-copy-restore-cmd'),
   onelinerCard: document.getElementById('oneliner-card'),
+  onelinerDetails: document.getElementById('oneliner-details'),
   cardOneliner: document.getElementById('card-oneliner'),
   btnCopyOneliner: document.getElementById('btn-copy-oneliner'),
+  dossierDetails: document.getElementById('dossier-details'),
   dossierHeading: document.getElementById('dossier-heading'),
   dossierSub: document.getElementById('dossier-sub'),
   cardIdent: document.getElementById('card-ident'),
@@ -79,7 +91,7 @@ const els = {
   verifyCard: document.getElementById('verify-card'),
   cardVerify: document.getElementById('card-verify'),
   btnCopyVerify: document.getElementById('btn-copy-verify'),
-  footerPromptUrl: document.getElementById('footer-prompt-url'),
+  footerPromptLink: document.getElementById('footer-prompt-link'),
   footerBuildInfo: document.getElementById('footer-build-info'),
   toast: document.getElementById('toast'),
 };
@@ -128,12 +140,6 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
-function riskLabel(level) {
-  if (level === 'high') return '高侵入';
-  if (level === 'low') return '低风险';
-  return '标准';
-}
-
 function buildIssueUrl(prefillName = '') {
   const title = prefillName
     ? `[Dossier] 新增或补充 ${prefillName} 生态档案`
@@ -166,8 +172,8 @@ function buildDynamicFallbackApp(profile) {
     vendor: profile.win32?.[0]?.publisher || '社区规则',
     category: profile.npm?.length ? 'cli' : 'agent-desktop',
     riskLevel: 'medium',
-    riskTag: '来自云端 rules 最新目录',
-    summary: `由云端 ai-cleaner-rules 实时同步的新增识别规则（${profile.id}）。`,
+    riskTag: '云端 rules 同步',
+    summary: `由云端 ai-cleaner-rules 实时同步的识别规则（${profile.id}）。`,
     npm: profile.npm || [],
     msix: profile.msix || [],
     win32: profile.win32 || [],
@@ -224,8 +230,8 @@ function buildActiveApp() {
       vendor: '自定义应用',
       category: 'custom',
       riskLevel: 'medium',
-      riskTag: '自定义本机深度扫描模式',
-      summary: `针对本机「${rawName}」的通用抽丝剥茧卸载方案：先定位主程序、守护进程、数据/会话与跨 Agent 注入，再统一归档校验与安全清理。`,
+      riskTag: '自定义扫描模式',
+      summary: `针对本机「${rawName}」的抽丝剥茧卸载方案：先定位主程序、守护进程与跨 Agent 注入，再统一归档校验与清理。`,
       npm: rawIdent && !rawIdent.includes('.') ? [rawIdent] : [],
       msix: [],
       win32: [],
@@ -292,8 +298,7 @@ function getFilteredApps() {
   const q = state.search.trim().toLowerCase();
   return state.apps.filter((app) => {
     if (state.filter === 'high' && app.riskLevel !== 'high') return false;
-    if (state.filter === 'agent-desktop' && app.category !== 'agent-desktop') return false;
-    if (state.filter === 'ide' && app.category !== 'ide') return false;
+    if (state.filter === 'desktop-ide' && app.category !== 'agent-desktop' && app.category !== 'ide') return false;
     if (state.filter === 'cli-utility' && app.category !== 'cli' && app.category !== 'utility') return false;
 
     if (!q) return true;
@@ -333,6 +338,14 @@ function buildOneLinerAudit(app) {
     `echo "=== Launchd ==="; ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons 2>/dev/null | grep -iE "${namePattern}" || true; ` +
     `echo "=== Disk Usage ==="; for p in ${pathsArg}; do [ -e "$p" ] && du -sh "$p"; done; ` +
     `echo "=== Cross-Agent Refs ==="; grep -rn -iE "${namePattern}" ~/.codex/hooks.json ~/.codex/config.toml ~/.claude/settings.json ~/.gemini/config/hooks.json ~/.agents/skills 2>/dev/null | head -n 30 || true'`;
+}
+
+function buildRestoreQuickCommand(app) {
+  if (state.os === 'windows') {
+    return `Get-ChildItem "$env:LOCALAPPDATA\\AI Cleaner\\Backups\\*${app.id}*.zip" | Sort-Object LastWriteTime -Descending`;
+  }
+  return `"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups\n` +
+    `"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore ~/Library/Application\\ Support/AI\\ Cleaner/Backups/${app.displayName}-*.zip --only hooks.json`;
 }
 
 function generatePrompt(app) {
@@ -499,34 +512,25 @@ function generatePrompt(app) {
 
 function renderAppList() {
   const filtered = getFilteredApps();
-  els.countAll.textContent = String(state.apps.length);
   els.btnCustomMode.classList.toggle('active', state.isCustom);
 
   if (!filtered.length) {
     const issueHref = escapeHtml(buildIssueUrl(state.search.trim()));
-    els.appList.innerHTML = `<div class="empty-list">未找到匹配「${escapeHtml(state.search)}」的内置档案。<br>可直接点击上方 <strong>+ 任意自定义应用</strong> 生成专属提示词，<br>或 <a href="${issueHref}" target="_blank" rel="noopener">向官方投稿新增档案 ↗</a>。</div>`;
+    els.appList.innerHTML = `<div class="empty-list">未找到「${escapeHtml(state.search)}」。<br><a href="${issueHref}" target="_blank" rel="noopener">投稿新档案 ↗</a> 或点击「+ 自定义应用」</div>`;
     return;
   }
 
   els.appList.innerHTML = filtered
     .map((app) => {
       const active = !state.isCustom && app.id === state.selectedId;
-      const osTag = [
-        app.macos?.appPaths?.length || app.macos?.bundleIds?.length || app.npm?.length ? 'macOS' : null,
-        app.win32?.length || app.msix?.length || app.npm?.length ? 'Win' : null,
-      ]
-        .filter(Boolean)
-        .join(' · ') || '全平台';
+      const highBadge = app.riskLevel === 'high' ? '<span class="badge-high">高侵入</span>' : '';
       return `
         <button type="button" class="app-item ${active ? 'active' : ''}" data-app-id="${escapeHtml(app.id)}" role="option" aria-selected="${active}">
           <div class="app-item-top">
             <span class="app-item-name">${escapeHtml(app.displayName)}</span>
-            <span class="badge ${escapeHtml(app.riskLevel)}">${riskLabel(app.riskLevel)}</span>
+            ${highBadge}
           </div>
-          <div class="app-item-meta">
-            <span>${escapeHtml(app.vendor)}</span>
-            <span>${escapeHtml(osTag)}</span>
-          </div>
+          <span class="app-item-vendor">${escapeHtml(app.vendor)}</span>
         </button>
       `;
     })
@@ -553,7 +557,7 @@ function fillList(el, items, emptyText) {
 function renderDossierCards(app) {
   const isMac = state.os === 'macos';
   const osData = isMac ? app.macos : app.windows;
-  els.dossierHeading.textContent = `${app.displayName} · ${isMac ? 'macOS' : 'Windows'} 生态档案明细`;
+  els.dossierHeading.textContent = `查看 ${app.displayName} · ${isMac ? 'macOS' : 'Windows'} 生态档案明细`;
 
   const identItems = isMac
     ? [
@@ -609,14 +613,7 @@ function renderDossierCards(app) {
   els.cardVerify.textContent = verifyCmds;
 }
 
-const MODE_CTA_LABELS = {
-  full: '一键复制完整卸载提示词',
-  audit: '一键复制只读体检提示词',
-  backup: '一键复制会话导出提示词',
-  restore: '一键复制安全恢复提示词',
-};
-
-function renderModeControls() {
+function renderModeControls(app) {
   let visibleToggles = 0;
   for (const label of els.toggleLabels) {
     const allowed = (label.dataset.modes || '').split(/\s+/).includes(state.mode);
@@ -626,9 +623,27 @@ function renderModeControls() {
   els.togglesRow.hidden = visibleToggles === 0;
   els.btnCopyPrompt.textContent = MODE_CTA_LABELS[state.mode] || MODE_CTA_LABELS.full;
 
+  const isRestore = state.mode === 'restore';
   const showAuditTools = state.mode === 'full' || state.mode === 'audit';
+
+  els.restoreCard.hidden = !isRestore;
+  if (isRestore) {
+    const isMac = state.os === 'macos';
+    const backupDir = isMac ? '~/Library/Application Support/AI Cleaner/Backups/' : '%LOCALAPPDATA%\\AI Cleaner\\Backups\\';
+    const restoreDir = isMac ? '~/Library/Application Support/AI Cleaner/Restored/' : '%LOCALAPPDATA%\\AI Cleaner\\Restored\\';
+    els.restorePaths.innerHTML = `归档目录：<code>${escapeHtml(backupDir)}</code> ｜ 安全恢复目录：<code>${escapeHtml(restoreDir)}</code>`;
+    els.restoreCmd.textContent = buildRestoreQuickCommand(app);
+  }
+
   els.onelinerCard.hidden = !showAuditTools;
   els.verifyCard.hidden = !showAuditTools;
+  els.dossierDetails.hidden = isRestore;
+
+  if (state.lastDossierMode !== state.mode) {
+    state.lastDossierMode = state.mode;
+    els.onelinerDetails.open = state.mode === 'audit';
+    els.dossierDetails.open = state.mode === 'audit';
+  }
 }
 
 function renderStudio() {
@@ -638,25 +653,30 @@ function renderStudio() {
   els.customForm.hidden = !state.isCustom;
   els.detailName.textContent = app.displayName;
   els.detailVendor.textContent = app.vendor;
-  els.detailRisk.textContent = app.riskTag || riskLabel(app.riskLevel);
-  els.detailRisk.className = `risk-chip ${app.riskLevel}`;
+  if (app.riskLevel === 'high' || app.riskLevel === 'medium') {
+    els.detailRisk.hidden = false;
+    els.detailRisk.textContent = app.riskTag;
+    els.detailRisk.className = `risk-chip ${app.riskLevel}`;
+  } else {
+    els.detailRisk.hidden = true;
+  }
   els.detailSummary.textContent = app.summary;
 
   const mdFile = state.isCustom ? 'universal.md' : `${app.id}.md`;
   els.detailMdLink.href = `./prompts/${mdFile}`;
-  els.footerPromptUrl.textContent = `${SITE_BASE}prompts/${mdFile}`;
+  els.footerPromptLink.href = `./prompts/${mdFile}`;
 
   els.osButtons.forEach((b) => b.classList.toggle('active', b.dataset.os === state.os));
   els.modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
-  els.skillInstallCmd.textContent = skillInstallCommand();
-  renderModeControls();
+  renderModeControls(app);
 
   const prompt = generatePrompt(app);
   els.promptPreview.textContent = prompt;
   els.promptPreview.classList.toggle('expanded', state.expandedPrompt);
-  els.btnToggleExpand.textContent = state.expandedPrompt ? '收起预览' : '展开完整预览';
   const lineCount = prompt.split('\n').length;
-  els.promptMeta.textContent = `${lineCount} 行 · ${prompt.length} 字符`;
+  els.promptMeta.textContent = `${lineCount} 行 · ${prompt.length} 字`;
+  els.btnToggleExpand.hidden = !state.expandedPrompt && lineCount <= 14;
+  els.btnToggleExpand.textContent = state.expandedPrompt ? '收起' : '展开';
 
   els.cardOneliner.textContent = buildOneLinerAudit(app);
 
@@ -764,15 +784,15 @@ async function syncLiveRules() {
 
   if (state.v2Synced || state.liveRevision) {
     els.syncPill.className = 'sync-pill ok';
-    const tags = [];
-    if (state.v2Synced) tags.push(`v2 (${state.v2AppCount} 款)`);
-    if (state.liveRevision) tags.push(`Win Rev ${state.liveRevision}`);
-    els.syncText.textContent = `云端档案已同步 · ${tags.join(' + ')}${addedCount ? ` (+${addedCount})` : ''}`;
-    els.dossierSub.textContent = `数据来源：${state.v2Synced ? 'ai-cleaner-rules v2 统一跨平台档案' : '内置档案'}${state.liveRevision ? ` + Windows 签名目录 Rev ${state.liveRevision}（融合 ${updatedCount + addedCount} 条）` : ''}`;
+    const parts = [];
+    if (state.v2Synced) parts.push(`v2 (${state.v2AppCount})`);
+    if (state.liveRevision) parts.push(`Rev ${state.liveRevision}`);
+    els.syncText.textContent = parts.join(' · ');
+    els.dossierSub.textContent = `${state.v2Synced ? 'ai-cleaner-rules v2 统一档案' : '内置档案'}${state.liveRevision ? ` + Win Rev ${state.liveRevision}（融合 ${updatedCount + addedCount} 条）` : ''}`;
     renderAll();
   } else {
     els.syncPill.className = 'sync-pill fallback';
-    els.syncText.textContent = `已加载内置最新档案（${state.apps.length} 款）`;
+    els.syncText.textContent = `内置 (${state.apps.length})`;
   }
 }
 
@@ -870,11 +890,17 @@ function bindEvents() {
 
   els.btnCopyLink.addEventListener('click', () => {
     syncUrl();
-    copyText(window.location.href, '已复制当前档案分享链接');
+    copyText(window.location.href, '已复制当前分享链接');
   });
 
-  els.btnCopyOneliner.addEventListener('click', () => {
-    copyText(els.cardOneliner.textContent, `已复制 ${state.os} 只读一行体检命令`);
+  els.btnCopyRestoreCmd.addEventListener('click', () => {
+    copyText(els.restoreCmd.textContent, `已复制 ${state.os} 恢复命令`);
+  });
+
+  els.btnCopyOneliner.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    copyText(els.cardOneliner.textContent, `已复制 ${state.os} 只读体检命令`);
   });
 
   els.btnCopySkill.addEventListener('click', () => {
@@ -894,12 +920,12 @@ async function init() {
     state.apps = data.apps || [];
     state.generatedAt = data.generatedAt || '';
     applyUrlParams();
-    els.footerBuildInfo.textContent = `内建档案生成时间：${state.generatedAt ? state.generatedAt.slice(0, 10) : '最新'} · 已收录 ${state.apps.length} 款应用`;
+    els.footerBuildInfo.textContent = `${state.apps.length} 款应用 · 更新于 ${state.generatedAt ? state.generatedAt.slice(0, 10) : '最新'}`;
     renderAll();
     syncLiveRules();
   } catch (err) {
     els.syncPill.className = 'sync-pill fallback';
-    els.syncText.textContent = '档案加载失败，请刷新重试';
+    els.syncText.textContent = '加载失败';
     els.appList.innerHTML = `<div class="empty-list">无法加载 dossiers.json：${escapeHtml(err.message)}</div>`;
   }
 }
