@@ -3,7 +3,6 @@ const V2_DOSSIERS_URL = 'https://down1982.github.io/ai-cleaner-rules/v2/dossiers
 const LIVE_MANIFEST_URL = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json';
 const LIVE_REVISIONS_BASE = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/revisions/';
 const SITE_BASE = 'https://down1982.github.io/ai-cleaner/';
-const ISSUE_BASE = 'https://github.com/down1982/ai-cleaner/issues/new';
 
 const MODE_CTA_LABELS = {
   full: '一键复制完整卸载提示词',
@@ -23,9 +22,7 @@ const state = {
   os: detectDefaultOs(),
   mode: 'full',
   lastDossierMode: null,
-  filter: 'all',
   search: '',
-  expandedPrompt: false,
   options: {
     archiveOwn: true,
     exportDownloads: true,
@@ -43,21 +40,18 @@ const els = {
   syncPill: document.getElementById('sync-status'),
   syncText: document.getElementById('sync-status-text'),
   btnCopySkill: document.getElementById('btn-copy-skill'),
+  appSelect: document.getElementById('app-select'),
   searchInput: document.getElementById('search-input'),
-  filterButtons: [...document.querySelectorAll('.filter-pill')],
-  btnCustomMode: document.getElementById('btn-custom-mode'),
-  appList: document.getElementById('app-list'),
+  osSelect: document.getElementById('os-select'),
   detailName: document.getElementById('detail-name'),
   detailVendor: document.getElementById('detail-vendor'),
   detailRisk: document.getElementById('detail-risk'),
   detailSummary: document.getElementById('detail-summary'),
   detailMdLink: document.getElementById('detail-md-link'),
-  btnCopyLink: document.getElementById('btn-copy-link'),
   customForm: document.getElementById('custom-form'),
   customName: document.getElementById('custom-name'),
   customIdent: document.getElementById('custom-ident'),
   customPaths: document.getElementById('custom-paths'),
-  osButtons: [...document.querySelectorAll('[data-os]')],
   modeButtons: [...document.querySelectorAll('[data-mode]')],
   togglesRow: document.getElementById('toggles-row'),
   toggleLabels: [...document.querySelectorAll('.toggle-item[data-modes]')],
@@ -68,17 +62,13 @@ const els = {
   btnCopyPrompt: document.getElementById('btn-copy-prompt'),
   btnCopyAgentUrl: document.getElementById('btn-copy-agent-url'),
   btnDownloadMd: document.getElementById('btn-download-md'),
-  btnToggleExpand: document.getElementById('btn-toggle-expand'),
   promptMeta: document.getElementById('prompt-meta'),
   promptPreview: document.getElementById('prompt-preview'),
-  restoreCard: document.getElementById('restore-card'),
-  restorePaths: document.getElementById('restore-paths'),
-  restoreCmd: document.getElementById('restore-cmd'),
-  btnCopyRestoreCmd: document.getElementById('btn-copy-restore-cmd'),
-  onelinerCard: document.getElementById('oneliner-card'),
-  onelinerDetails: document.getElementById('oneliner-details'),
-  cardOneliner: document.getElementById('card-oneliner'),
-  btnCopyOneliner: document.getElementById('btn-copy-oneliner'),
+  auxCard: document.getElementById('aux-cmd-card'),
+  auxTitle: document.getElementById('aux-title'),
+  auxDesc: document.getElementById('aux-desc'),
+  auxCode: document.getElementById('aux-code'),
+  btnCopyAux: document.getElementById('btn-copy-aux'),
   dossierDetails: document.getElementById('dossier-details'),
   dossierHeading: document.getElementById('dossier-heading'),
   dossierSub: document.getElementById('dossier-sub'),
@@ -90,8 +80,6 @@ const els = {
   cardProtected: document.getElementById('card-protected'),
   verifyCard: document.getElementById('verify-card'),
   cardVerify: document.getElementById('card-verify'),
-  btnCopyVerify: document.getElementById('btn-copy-verify'),
-  footerPromptLink: document.getElementById('footer-prompt-link'),
   footerBuildInfo: document.getElementById('footer-build-info'),
   toast: document.getElementById('toast'),
 };
@@ -138,23 +126,6 @@ function escapeHtml(str) {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-}
-
-function buildIssueUrl(prefillName = '') {
-  const title = prefillName
-    ? `[Dossier] 新增或补充 ${prefillName} 生态档案`
-    : '[Dossier] 新增或补充 AI 应用生态档案';
-  const body = [
-    `应用名称：${prefillName || ''}`,
-    `目标系统：macOS / Windows`,
-    `Bundle ID / npm 包 / Win32 名称：`,
-    `本地会话与数据路径：`,
-    `跨 Agent 注入与需保护路径：`,
-  ].join('\n');
-  const url = new URL(ISSUE_BASE);
-  url.searchParams.set('title', title);
-  url.searchParams.set('body', body);
-  return url.toString();
 }
 
 function skillInstallCommand() {
@@ -296,12 +267,8 @@ function buildActiveApp() {
 
 function getFilteredApps() {
   const q = state.search.trim().toLowerCase();
+  if (!q) return state.apps;
   return state.apps.filter((app) => {
-    if (state.filter === 'high' && app.riskLevel !== 'high') return false;
-    if (state.filter === 'desktop-ide' && app.category !== 'agent-desktop' && app.category !== 'ide') return false;
-    if (state.filter === 'cli-utility' && app.category !== 'cli' && app.category !== 'utility') return false;
-
-    if (!q) return true;
     const haystack = [
       app.id,
       app.displayName,
@@ -510,40 +477,37 @@ function generatePrompt(app) {
   return lines.join('\n');
 }
 
-function renderAppList() {
+function renderAppSelect() {
   const filtered = getFilteredApps();
-  els.btnCustomMode.classList.toggle('active', state.isCustom);
+  const buckets = [
+    { label: '高侵入 · 跨 Agent 注入', items: filtered.filter((a) => a.riskLevel === 'high') },
+    { label: '桌面端与 IDE', items: filtered.filter((a) => a.riskLevel !== 'high' && (a.category === 'agent-desktop' || a.category === 'ide')) },
+    { label: 'CLI 与辅助工具', items: filtered.filter((a) => a.riskLevel !== 'high' && a.category !== 'agent-desktop' && a.category !== 'ide') },
+  ];
 
-  if (!filtered.length) {
-    const issueHref = escapeHtml(buildIssueUrl(state.search.trim()));
-    els.appList.innerHTML = `<div class="empty-list">未找到「${escapeHtml(state.search)}」。<br><a href="${issueHref}" target="_blank" rel="noopener">投稿新档案 ↗</a> 或点击「+ 自定义应用」</div>`;
-    return;
-  }
-
-  els.appList.innerHTML = filtered
-    .map((app) => {
-      const active = !state.isCustom && app.id === state.selectedId;
-      const highBadge = app.riskLevel === 'high' ? '<span class="badge-high">高侵入</span>' : '';
-      return `
-        <button type="button" class="app-item ${active ? 'active' : ''}" data-app-id="${escapeHtml(app.id)}" role="option" aria-selected="${active}">
-          <div class="app-item-top">
-            <span class="app-item-name">${escapeHtml(app.displayName)}</span>
-            ${highBadge}
-          </div>
-          <span class="app-item-vendor">${escapeHtml(app.vendor)}</span>
-        </button>
-      `;
-    })
+  const html = buckets
+    .filter((b) => b.items.length > 0)
+    .map(
+      (b) =>
+        `<optgroup label="${escapeHtml(b.label)}">${b.items
+          .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.displayName)} · ${escapeHtml(a.vendor)}</option>`)
+          .join('')}</optgroup>`,
+    )
     .join('');
 
-  els.appList.querySelectorAll('.app-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.isCustom = false;
-      state.selectedId = btn.dataset.appId;
-      syncUrl();
-      renderAll();
-    });
-  });
+  const customGroup = '<optgroup label="自定义"><option value="custom">+ 自定义任意应用…</option></optgroup>';
+  els.appSelect.innerHTML = html + customGroup;
+
+  if (state.isCustom) {
+    els.appSelect.value = 'custom';
+  } else if (filtered.some((a) => a.id === state.selectedId)) {
+    els.appSelect.value = state.selectedId;
+  } else if (filtered.length > 0) {
+    state.selectedId = filtered[0].id;
+    els.appSelect.value = state.selectedId;
+  } else {
+    els.appSelect.value = 'custom';
+  }
 }
 
 function fillList(el, items, emptyText) {
@@ -624,24 +588,33 @@ function renderModeControls(app) {
   els.btnCopyPrompt.textContent = MODE_CTA_LABELS[state.mode] || MODE_CTA_LABELS.full;
 
   const isRestore = state.mode === 'restore';
-  const showAuditTools = state.mode === 'full' || state.mode === 'audit';
+  const showAux = isRestore || state.mode === 'full' || state.mode === 'audit';
 
-  els.restoreCard.hidden = !isRestore;
+  els.auxCard.hidden = !showAux;
+  els.auxCard.classList.toggle('is-restore', isRestore);
+
   if (isRestore) {
     const isMac = state.os === 'macos';
     const backupDir = isMac ? '~/Library/Application Support/AI Cleaner/Backups/' : '%LOCALAPPDATA%\\AI Cleaner\\Backups\\';
     const restoreDir = isMac ? '~/Library/Application Support/AI Cleaner/Restored/' : '%LOCALAPPDATA%\\AI Cleaner\\Restored\\';
-    els.restorePaths.innerHTML = `归档目录：<code>${escapeHtml(backupDir)}</code> ｜ 安全恢复目录：<code>${escapeHtml(restoreDir)}</code>`;
-    els.restoreCmd.textContent = buildRestoreQuickCommand(app);
+    els.auxTitle.textContent = '本地归档位置与 CLI 快捷恢复';
+    els.auxDesc.innerHTML = `归档：<code>${escapeHtml(backupDir)}</code> ｜ 安全恢复：<code>${escapeHtml(restoreDir)}</code>`;
+    els.auxCode.className = 'mono-strip';
+    els.auxCode.textContent = buildRestoreQuickCommand(app);
+    els.btnCopyAux.textContent = '复制恢复命令';
+  } else if (state.mode === 'full' || state.mode === 'audit') {
+    els.auxTitle.textContent = '无需 AI Agent · 一行本机只读体检命令';
+    els.auxDesc.textContent = '纯只读命令：不删除或修改任何文件，直接扫描进程、自启项、目录体积与注入引用';
+    els.auxCode.className = 'mono-strip dark';
+    els.auxCode.textContent = buildOneLinerAudit(app);
+    els.btnCopyAux.textContent = '复制体检命令';
   }
 
-  els.onelinerCard.hidden = !showAuditTools;
-  els.verifyCard.hidden = !showAuditTools;
+  els.verifyCard.hidden = isRestore || state.mode === 'backup';
   els.dossierDetails.hidden = isRestore;
 
   if (state.lastDossierMode !== state.mode) {
     state.lastDossierMode = state.mode;
-    els.onelinerDetails.open = state.mode === 'audit';
     els.dossierDetails.open = state.mode === 'audit';
   }
 }
@@ -650,6 +623,7 @@ function renderStudio() {
   const app = buildActiveApp();
   if (!app) return;
 
+  els.osSelect.value = state.os;
   els.customForm.hidden = !state.isCustom;
   els.detailName.textContent = app.displayName;
   els.detailVendor.textContent = app.vendor;
@@ -664,27 +638,20 @@ function renderStudio() {
 
   const mdFile = state.isCustom ? 'universal.md' : `${app.id}.md`;
   els.detailMdLink.href = `./prompts/${mdFile}`;
-  els.footerPromptLink.href = `./prompts/${mdFile}`;
 
-  els.osButtons.forEach((b) => b.classList.toggle('active', b.dataset.os === state.os));
   els.modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
   renderModeControls(app);
 
   const prompt = generatePrompt(app);
   els.promptPreview.textContent = prompt;
-  els.promptPreview.classList.toggle('expanded', state.expandedPrompt);
   const lineCount = prompt.split('\n').length;
   els.promptMeta.textContent = `${lineCount} 行 · ${prompt.length} 字`;
-  els.btnToggleExpand.hidden = !state.expandedPrompt && lineCount <= 14;
-  els.btnToggleExpand.textContent = state.expandedPrompt ? '收起' : '展开';
-
-  els.cardOneliner.textContent = buildOneLinerAudit(app);
 
   renderDossierCards(app);
 }
 
 function renderAll() {
-  renderAppList();
+  renderAppSelect();
   renderStudio();
 }
 
@@ -797,24 +764,38 @@ async function syncLiveRules() {
 }
 
 function bindEvents() {
+  els.appSelect.addEventListener('change', () => {
+    const val = els.appSelect.value;
+    if (val === 'custom') {
+      state.isCustom = true;
+      syncUrl();
+      renderStudio();
+      els.customName.focus();
+    } else {
+      state.isCustom = false;
+      state.selectedId = val;
+      syncUrl();
+      renderStudio();
+    }
+  });
+
   els.searchInput.addEventListener('input', (e) => {
     state.search = e.target.value;
-    renderAppList();
-  });
-
-  els.filterButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.filter = btn.dataset.filter;
-      els.filterButtons.forEach((b) => b.classList.toggle('active', b === btn));
-      renderAppList();
-    });
-  });
-
-  els.btnCustomMode.addEventListener('click', () => {
-    state.isCustom = true;
+    const filtered = getFilteredApps();
+    if (state.search.trim() && filtered.length > 0) {
+      state.isCustom = false;
+      state.selectedId = filtered[0].id;
+    } else if (!state.search.trim() && state.isCustom) {
+      state.isCustom = false;
+    }
     syncUrl();
     renderAll();
-    els.customName.focus();
+  });
+
+  els.osSelect.addEventListener('change', () => {
+    state.os = els.osSelect.value;
+    syncUrl();
+    renderStudio();
   });
 
   [els.customName, els.customIdent, els.customPaths].forEach((input) => {
@@ -822,14 +803,6 @@ function bindEvents() {
       state.custom.name = els.customName.value;
       state.custom.ident = els.customIdent.value;
       state.custom.paths = els.customPaths.value;
-      renderStudio();
-    });
-  });
-
-  els.osButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.os = btn.dataset.os;
-      syncUrl();
       renderStudio();
     });
   });
@@ -852,11 +825,6 @@ function bindEvents() {
   bindToggle(els.optExportDownloads, 'exportDownloads');
   bindToggle(els.optSurgicalPatch, 'surgicalPatch');
   bindToggle(els.optProtectGit, 'protectGit');
-
-  els.btnToggleExpand.addEventListener('click', () => {
-    state.expandedPrompt = !state.expandedPrompt;
-    renderStudio();
-  });
 
   els.btnCopyPrompt.addEventListener('click', () => {
     const app = buildActiveApp();
@@ -888,27 +856,13 @@ function bindEvents() {
     showToast(`已下载 ${a.download}`);
   });
 
-  els.btnCopyLink.addEventListener('click', () => {
-    syncUrl();
-    copyText(window.location.href, '已复制当前分享链接');
-  });
-
-  els.btnCopyRestoreCmd.addEventListener('click', () => {
-    copyText(els.restoreCmd.textContent, `已复制 ${state.os} 恢复命令`);
-  });
-
-  els.btnCopyOneliner.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    copyText(els.cardOneliner.textContent, `已复制 ${state.os} 只读体检命令`);
+  els.btnCopyAux.addEventListener('click', () => {
+    const label = state.mode === 'restore' ? '恢复命令' : '只读体检命令';
+    copyText(els.auxCode.textContent, `已复制 ${state.os} ${label}`);
   });
 
   els.btnCopySkill.addEventListener('click', () => {
     copyText(skillInstallCommand(), `已复制 ${state.os} Skill 安装命令`);
-  });
-
-  els.btnCopyVerify.addEventListener('click', () => {
-    copyText(els.cardVerify.textContent, '已复制零残留核验命令');
   });
 }
 
@@ -920,13 +874,13 @@ async function init() {
     state.apps = data.apps || [];
     state.generatedAt = data.generatedAt || '';
     applyUrlParams();
+    els.searchInput.placeholder = `筛选 ${state.apps.length} 款应用…`;
     els.footerBuildInfo.textContent = `${state.apps.length} 款应用 · 更新于 ${state.generatedAt ? state.generatedAt.slice(0, 10) : '最新'}`;
     renderAll();
     syncLiveRules();
   } catch (err) {
     els.syncPill.className = 'sync-pill fallback';
     els.syncText.textContent = '加载失败';
-    els.appList.innerHTML = `<div class="empty-list">无法加载 dossiers.json：${escapeHtml(err.message)}</div>`;
   }
 }
 
