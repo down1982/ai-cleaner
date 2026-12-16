@@ -10,11 +10,8 @@ on:
     branches:
       - main
       - feat/tauri-app
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/macos.yml'
-  tags:
-    - 'v*'
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
