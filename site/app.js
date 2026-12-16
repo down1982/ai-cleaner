@@ -672,6 +672,7 @@ function applyUrlParams() {
   const appParam = url.searchParams.get('app');
   const osParam = url.searchParams.get('os');
   const modeParam = url.searchParams.get('mode');
+  const nameParam = url.searchParams.get('name');
 
   if (osParam === 'macos' || osParam === 'windows') {
     state.os = osParam;
@@ -681,6 +682,12 @@ function applyUrlParams() {
   }
   if (appParam === 'custom') {
     state.isCustom = true;
+    if (nameParam && nameParam.trim()) {
+      state.custom.name = nameParam.trim();
+      if (els.customName) {
+        els.customName.value = state.custom.name;
+      }
+    }
   } else if (appParam && state.apps.some((a) => a.id === appParam)) {
     state.isCustom = false;
     state.selectedId = appParam;

@@ -1,54 +1,84 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Cleaner · 给 AI 生态做减法</title>
-  <link rel="icon" type="image/svg+xml" href="./assets/clasp.svg">
-  <link rel="alternate icon" type="image/png" href="./assets/icon.png">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Cleaner — 给 AI 生态做减法</title>
   <script>
     if (/[?&](app|mode)=/.test(window.location.search)) {
       window.location.replace('./workbench.html' + window.location.search + window.location.hash);
     }
   </script>
-  <link rel="stylesheet" href="./home.css">
+  <link rel="stylesheet" href="./home.css" />
 </head>
 <body>
-  <main class="stage">
-    <section class="spot" aria-label="AI Cleaner">
-      <div class="brand-row">
-        <img src="./assets/icon.png" alt="AI Cleaner" width="24" height="24">
-        <span class="brand-name">AI Cleaner</span>
-        <span id="home-sync" class="sync-pill loading"><span class="dot" aria-hidden="true"></span><span id="home-sync-text">…</span></span>
+  <div class="stage">
+    <main class="instrument">
+      <div class="monogram">
+        <span class="signal-dot" aria-hidden="true"></span>
+        <span>AI CLEANER</span>
       </div>
 
       <h1>给 AI 生态做减法</h1>
 
-      <div class="launch-bar">
-        <select id="hero-app" class="launch-select" aria-label="选择应用"></select>
-        <select id="hero-mode" class="launch-mode" aria-label="选择模式">
-          <option value="full">卸载</option>
-          <option value="audit">体检</option>
-          <option value="backup">备份</option>
-          <option value="restore">恢复</option>
-        </select>
-        <button type="button" id="btn-go-workbench" class="btn-primary">开始 →</button>
+      <div class="command-shell">
+        <svg class="reticle" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" />
+          <path d="M12.2 12.2L15.75 15.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <input
+          id="cmd-input"
+          type="text"
+          placeholder="输入或选择应用（如 Orca、Codex、Raycast）"
+          autocomplete="off"
+          spellcheck="false"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="cmd-menu"
+          aria-label="目标应用"
+        />
+        <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+        <button id="btn-go" type="button" class="btn-go">
+          <span>进入</span>
+          <span class="arrow" aria-hidden="true">→</span>
+        </button>
+        <div id="cmd-menu" class="cmd-menu" role="listbox" aria-label="目标应用列表" hidden></div>
       </div>
 
-      <div class="bottom-row">
-        <button type="button" id="btn-copy-skill" class="link-btn">复制 Agent Skill</button>
-        <span>·</span>
-        <a href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">桌面端</a>
-        <span>·</span>
-        <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
-        <span>·</span>
+      <fieldset class="mode-detents" aria-label="清理模式">
+        <label class="detent">
+          <input type="radio" name="mode" value="full" checked />
+          <span>彻底卸载</span>
+        </label>
+        <label class="detent">
+          <input type="radio" name="mode" value="audit" />
+          <span>仅扫描</span>
+        </label>
+        <label class="detent">
+          <input type="radio" name="mode" value="backup" />
+          <span>打包归档</span>
+        </label>
+        <label class="detent">
+          <input type="radio" name="mode" value="restore" />
+          <span>恢复</span>
+        </label>
+      </fieldset>
+    </main>
+
+    <footer class="whisper">
+      <span id="home-sync" class="sync-pill">本地档案</span>
+      <div class="whisper-actions">
+        <button id="btn-copy-skill" type="button" class="whisper-btn">复制 Skill</button>
+        <a href="https://github.com/down1982/ai-cleaner/releases/latest" target="_blank" rel="noopener">桌面端</a>
+        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener">档案 JSON</a>
         <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
       </div>
-    </section>
-  </main>
+    </footer>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./home.js"></script>
+  <script src="./home.js"></script>
 </body>
 </html>
