@@ -10,7 +10,24 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into()))
+    #[cfg(windows)]
+    {
+        PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into()))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+    }
+}
+
+pub fn downloads_dir() -> PathBuf {
+    let home = home_dir();
+    let dl = home.join("Downloads");
+    if dl.is_dir() {
+        dl
+    } else {
+        home
+    }
 }
 
 pub fn env_dir(name: &str) -> Option<PathBuf> {

@@ -35,10 +35,10 @@ impl Preview {
         }
         let plan = active.take().ok_or("找不到当前预览。")?.plan;
         let cfg = config::checked()?;
-        if Path::new(&cfg.backup_dir) != plan.dir
-            || leftovers::customized_root(&plan.profile)
-            || leftovers::data_root(&plan.profile).as_ref() != Some(&plan.root)
-        {
+        if Path::new(&cfg.backup_dir) != plan.dir || leftovers::customized_root(&plan.profile) {
+            return Err("备份位置或数据目录已变化，请重新扫描。".into());
+        }
+        if plan.root.is_some() && leftovers::data_root(&plan.profile) != plan.root {
             return Err("备份位置或数据目录已变化，请重新扫描。".into());
         }
         Ok(plan)
@@ -68,19 +68,33 @@ fn capture(
     result: &mut ScanResult,
     purpose: Purpose,
 ) -> Result<Preview, String> {
-    let root = leftovers::data_root(profile).ok_or("无法定位当前用户的数据目录。")?;
     let dir = PathBuf::from(&result.backup_dir);
     clean::validate_destination(&dir).map_err(|e| format!("请在设置中检查备份目录。{e}"))?;
-    let plan = clean::Plan::capture(
-        id,
-        &app.id,
-        &app.name,
-        profile,
-        &root,
-        dir,
-        &mut result.items,
-    )
-    .map_err(|e| e.to_string())?;
+    let plan = if matches!(app.install, Install::MacApp { .. })
+        || leftovers::data_root(profile).is_none()
+    {
+        clean::Plan::capture_multi(
+            id,
+            &app.id,
+            &app.name,
+            profile,
+            dir,
+            &mut result.items,
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        let root = leftovers::data_root(profile).ok_or("无法定位当前用户的数据目录。")?;
+        clean::Plan::capture(
+            id,
+            &app.id,
+            &app.name,
+            profile,
+            &root,
+            dir,
+            &mut result.items,
+        )
+        .map_err(|e| e.to_string())?
+    };
     result.plan_id = id;
     result.zip_name = plan.zip_name.clone();
     Ok(Preview {
@@ -131,7 +145,11 @@ pub fn scan(
         .ok_or("找不到软件，请刷新列表。")?;
     let config = config::checked();
     let cfg = config.clone().unwrap_or_else(|_| config::load());
-    let profile = app.data_profile.as_deref();
+    let mac_bundle = match &app.install {
+        Install::MacApp { bundle_id, .. } => Some(bundle_id.as_str()),
+        _ => None,
+    };
+    let profile = app.data_profile.as_deref().or(mac_bundle);
     let allowed = installed.is_none()
         && config.is_ok()
         && profile.is_some_and(|p| can_clean(inventory, app_id, p));

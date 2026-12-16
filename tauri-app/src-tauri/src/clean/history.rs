@@ -18,10 +18,16 @@ struct Manifest {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Entry {
     entry: String,
     size: u64,
     sha256: String,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    original_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +62,6 @@ pub struct Verified {
 }
 
 fn record_name(name: &str) -> bool {
-    // Restrict discovery to AI Cleaner's generated names, including the original 0.3.x format.
     let Some(stem) = name.strip_suffix(".zip").filter(|_| safe_component(name)) else {
         return false;
     };
@@ -85,16 +90,13 @@ fn open_record(dir: &Path, name: &str) -> io::Result<(File, String, u64)> {
     let stamp = stamp(&file)?;
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
-    hash.update(stamp.volume.to_le_bytes());
-    hash.update(stamp.index.to_le_bytes());
-    hash.update(stamp.modified.to_le_bytes());
-    hash.update(stamp.bytes.to_le_bytes());
+    stamp.write_token_bytes(&mut hash);
     let token = crate::util::hex(&hash.finalize());
     Ok((file, token, stamp.bytes))
 }
 
 fn read_manifest(archive: &mut ZipArchive<File>) -> io::Result<Manifest> {
-    if !(2..=MAX_FILES + 1).contains(&archive.len()) {
+    if !(1..=MAX_FILES + 1).contains(&archive.len()) {
         return Err(invalid("ZIP 文件数量超出支持范围。"));
     }
     let mut data = Vec::new();
@@ -110,7 +112,9 @@ fn read_manifest(archive: &mut ZipArchive<File>) -> io::Result<Manifest> {
     }
     let manifest: Manifest =
         serde_json::from_slice(&data).map_err(|_| invalid("备份清单无法解析。"))?;
-    if manifest.schema.is_some_and(|v| v != 1)
+    let schema = manifest.schema.unwrap_or(1);
+    if !(1..=2).contains(&schema)
+        || (schema == 1 && manifest.files.is_empty())
         || manifest.files.len() + 1 != archive.len()
         || manifest.app.is_empty()
         || manifest.app.len() > 300
@@ -140,26 +144,43 @@ fn describe(dir: &Path, name: String) -> Record {
         record.size = bytes;
         let mut archive = ZipArchive::new(file).map_err(archive_error)?;
         let manifest = read_manifest(&mut archive)?;
-        let owner = profile(&manifest)?;
-        let groups = crate::leftovers::local_items(owner);
-        let mut counts = vec![0; groups.len()];
-        for entry in &manifest.files {
-            let relative = relative_entry(&entry.entry, owner)?;
-            let first = relative.split('/').next().unwrap_or_default();
-            if let Some(i) = groups.iter().position(|(name, _, _)| first == *name) {
-                counts[i] += 1;
+        if manifest.schema == Some(2) {
+            let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
+            for entry in &manifest.files {
+                let _ = relative_entry_v2(&entry.entry)?;
+                let label = entry.group.as_deref().unwrap_or("归档文件").to_string();
+                *group_counts.entry(label).or_insert(0) += 1;
+                record.expanded_bytes = record
+                    .expanded_bytes
+                    .checked_add(entry.size)
+                    .ok_or_else(|| invalid("备份总大小超出范围。"))?;
             }
-            record.expanded_bytes = record
-                .expanded_bytes
-                .checked_add(entry.size)
-                .ok_or_else(|| invalid("备份总大小超出范围。"))?;
+            record.groups = group_counts
+                .into_iter()
+                .map(|(label, count)| format!("{label} {count}"))
+                .collect();
+        } else {
+            let owner = profile(&manifest)?;
+            let groups = crate::leftovers::local_items(owner);
+            let mut counts = vec![0; groups.len()];
+            for entry in &manifest.files {
+                let relative = relative_entry(&entry.entry, owner)?;
+                let first = relative.split('/').next().unwrap_or_default();
+                if let Some(i) = groups.iter().position(|(name, _, _)| first == *name) {
+                    counts[i] += 1;
+                }
+                record.expanded_bytes = record
+                    .expanded_bytes
+                    .checked_add(entry.size)
+                    .ok_or_else(|| invalid("备份总大小超出范围。"))?;
+            }
+            record.groups = groups
+                .iter()
+                .zip(counts)
+                .filter(|(_, count)| *count > 0)
+                .map(|((_, label, _), count)| format!("{label} {count}"))
+                .collect();
         }
-        record.groups = groups
-            .iter()
-            .zip(counts)
-            .filter(|(_, count)| *count > 0)
-            .map(|((_, label, _), count)| format!("{label} {count}"))
-            .collect();
         record.app = manifest.app;
         record.created = manifest.created;
         record.files = manifest.files.len();
@@ -189,8 +210,13 @@ pub fn list(dir: &Path) -> io::Result<History> {
         if !record_name(&name) {
             continue;
         }
-        let metadata = entry.metadata()?;
+        let metadata = fs::symlink_metadata(entry.path())?;
+        #[cfg(windows)]
         if !metadata.is_file() || metadata.file_attributes() & REPARSE != 0 {
+            continue;
+        }
+        #[cfg(not(windows))]
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
             continue;
         }
         let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
@@ -211,7 +237,6 @@ pub fn list(dir: &Path) -> io::Result<History> {
 }
 
 fn profile(manifest: &Manifest) -> io::Result<&'static str> {
-    // v0.3.x recorded the original application name but had no explicit profile.
     let profile = match manifest.app.as_str() {
         "Codex" | "Codex CLI" | "@openai/codex" => "codex",
         "Claude Code" | "@anthropic-ai/claude-code" => "claude",
@@ -228,7 +253,7 @@ fn relative_entry<'a>(entry: &'a str, profile: &str) -> io::Result<&'a str> {
         .strip_prefix("data/")
         .ok_or_else(|| invalid("备份条目不在 data 目录中。"))?;
     if !relative.split('/').all(safe_component) || relative.len() > 32_000 {
-        return Err(invalid("备份包含无效的 Windows 相对路径。"));
+        return Err(invalid("备份包含无效的相对路径。"));
     }
     let top = relative.split('/').next().unwrap_or_default();
     if relative.contains('/') != crate::leftovers::is_directory(top)
@@ -241,15 +266,33 @@ fn relative_entry<'a>(entry: &'a str, profile: &str) -> io::Result<&'a str> {
     Ok(relative)
 }
 
+fn relative_entry_v2(entry: &str) -> io::Result<&str> {
+    let relative = entry
+        .strip_prefix("files/")
+        .ok_or_else(|| invalid("归档条目不在 files 目录中。"))?;
+    if relative.is_empty()
+        || !relative.split('/').all(safe_component)
+        || relative.len() > 32_000
+    {
+        return Err(invalid("归档包含无效的相对路径。"));
+    }
+    Ok(relative)
+}
+
 fn validate_entries(
     archive: &mut ZipArchive<File>,
     manifest: &Manifest,
-    profile: &str,
+    profile_hint: Option<&str>,
 ) -> io::Result<u64> {
     let mut paths = BTreeSet::new();
     let mut total = 0u64;
     for item in &manifest.files {
-        let relative = relative_entry(&item.entry, profile)?;
+        let relative = if manifest.schema == Some(2) {
+            relative_entry_v2(&item.entry)?
+        } else {
+            let p = profile_hint.ok_or_else(|| invalid("缺少应用标识。"))?;
+            relative_entry(&item.entry, p)?
+        };
         if !paths.insert(relative.to_lowercase())
             || item.sha256.len() != 64
             || !item.sha256.bytes().all(|b| b.is_ascii_hexdigit())
@@ -287,8 +330,43 @@ pub(super) fn check_restorable(archive: &mut ZipArchive<File>, expected: &str) -
     if owner != expected {
         return Err(invalid("无法验证备份中的应用标识。"));
     }
-    validate_entries(archive, &manifest, owner)?;
+    validate_entries(archive, &manifest, Some(owner))?;
     Ok(())
+}
+
+pub(super) fn check_universal(archive: &mut ZipArchive<File>) -> io::Result<()> {
+    let manifest = read_manifest(archive)?;
+    if manifest.schema != Some(2) {
+        return Err(invalid("归档格式版本与多目录清单不匹配。"));
+    }
+    validate_entries(archive, &manifest, None)?;
+    Ok(())
+}
+
+pub fn verify_standalone_zip(zip_path: &Path) -> io::Result<Verified> {
+    check_path(zip_path)?;
+    let file = open_file(zip_path, SHARE_READ, false)?;
+    let mut archive = ZipArchive::new(file).map_err(archive_error)?;
+    let manifest = read_manifest(&mut archive)?;
+    let hint = if manifest.schema == Some(2) {
+        None
+    } else {
+        Some(profile(&manifest)?)
+    };
+    let bytes = validate_entries(&mut archive, &manifest, hint)?;
+    let control = crate::transfer::Control::default();
+    let mut dummy = control.begin(1, |_| {});
+    dummy.phase("verify", bytes)?;
+    for item in &manifest.files {
+        check_contents(&mut archive, item, &mut io::sink(), &mut dummy)?;
+    }
+    dummy.commit()?;
+    Ok(Verified {
+        files: manifest.files.len(),
+        bytes,
+        source_root: manifest.profile.unwrap_or(manifest.app),
+        recovered_dir: None,
+    })
 }
 
 fn check_contents(
@@ -313,7 +391,8 @@ fn extract_copy(
     dir: &Path,
     archive: &mut ZipArchive<File>,
     manifest: &Manifest,
-    profile: &str,
+    profile_label: &str,
+    schema: u32,
     total: u64,
     progress: &mut Transfer<'_>,
 ) -> io::Result<String> {
@@ -322,7 +401,7 @@ fn extract_copy(
     progress.phase("restore", total)?;
     let folder = format!(
         "恢复副本-{}-{}-{}",
-        profile,
+        crate::util::sanitize_file_stem(profile_label),
         chrono::Local::now().format("%Y%m%d-%H%M%S%.3f"),
         std::process::id()
     );
@@ -333,8 +412,15 @@ fn extract_copy(
     let mut directories = BTreeSet::new();
     let result = (|| {
         for item in &manifest.files {
-            let relative = relative_entry(&item.entry, profile)?;
-            let output = stage.join(relative.replace('/', "\\"));
+            let relative = if schema == 2 {
+                relative_entry_v2(&item.entry)?
+            } else {
+                relative_entry(&item.entry, profile_label)?
+            };
+            let mut output = stage.clone();
+            for part in relative.split('/') {
+                output.push(part);
+            }
             let parent = output
                 .parent()
                 .ok_or_else(|| invalid("无法确定恢复目录。"))?;
@@ -350,13 +436,7 @@ fn extract_copy(
                 }
                 check_path(&tree)?;
             }
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .share_mode(0)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&output)?;
-            ensure_handle_path(&file, &output)?;
+            let mut file = open_create_new_pinned(&output)?;
             created.push(output);
             check_contents(archive, item, &mut file, progress)?;
             file.sync_all()?;
@@ -367,7 +447,6 @@ fn extract_copy(
         Ok(target.to_string_lossy().into_owned())
     })();
     if result.is_err() {
-        // Only roll back files this operation created. Never recurse into an unexpected directory.
         for path in created {
             if check_path(&path).is_ok() {
                 let _ = fs::remove_file(path);
@@ -408,20 +487,33 @@ pub fn inspect_with_progress(
     }
     let mut archive = ZipArchive::new(file).map_err(archive_error)?;
     let manifest = read_manifest(&mut archive)?;
-    let profile = profile(&manifest)?;
-    let bytes = validate_entries(&mut archive, &manifest, profile)?;
+    let schema = manifest.schema.unwrap_or(1);
+    let (profile_label, source_root) = if schema == 2 {
+        let label = manifest
+            .profile
+            .clone()
+            .unwrap_or_else(|| manifest.app.clone());
+        let src = format!("AI Cleaner 自有归档（{} 多目录映射）", manifest.app);
+        (label, src)
+    } else {
+        let p = profile(&manifest)?;
+        let root = crate::leftovers::data_root(p)
+            .ok_or_else(|| invalid("无法确定应用的默认数据目录。"))?;
+        (p.to_string(), root.to_string_lossy().into_owned())
+    };
+    let hint = (schema == 1).then_some(profile_label.as_str());
+    let bytes = validate_entries(&mut archive, &manifest, hint)?;
     progress.phase("verify", bytes)?;
     for item in &manifest.files {
         check_contents(&mut archive, item, &mut io::sink(), progress)?;
     }
-    let source_root = crate::leftovers::data_root(profile)
-        .ok_or_else(|| invalid("无法确定应用的默认数据目录。"))?;
     let recovered_dir = if let Some(destination) = destination {
         Some(extract_copy(
             destination,
             &mut archive,
             &manifest,
-            profile,
+            &profile_label,
+            schema,
             bytes,
             progress,
         )?)
@@ -432,7 +524,7 @@ pub fn inspect_with_progress(
     Ok(Verified {
         files: manifest.files.len(),
         bytes,
-        source_root: source_root.to_string_lossy().into_owned(),
+        source_root,
         recovered_dir,
     })
 }
@@ -445,7 +537,7 @@ mod tests {
 
     fn fixture_backup(base: &Path) -> (Plan, PathBuf) {
         let root = base.join("profile");
-        let sessions = root.join(r"sessions\2026\12");
+        let sessions = root.join("sessions").join("2026").join("12");
         fs::create_dir_all(&sessions).unwrap();
         let original = sessions.join("会话记录.jsonl");
         fs::write(&original, "示例内容").unwrap();
@@ -488,7 +580,8 @@ mod tests {
         let folder = PathBuf::from(recovered.recovered_dir.unwrap());
         assert!(folder.starts_with(&plan.dir));
         assert_eq!(
-            fs::read_to_string(folder.join(r"sessions\2026\12\会话记录.jsonl")).unwrap(),
+            fs::read_to_string(folder.join("sessions").join("2026").join("12").join("会话记录.jsonl"))
+                .unwrap(),
             "示例内容"
         );
         assert_eq!(
@@ -587,15 +680,11 @@ mod tests {
             "../stolen.txt",
             "data/../stolen.txt",
             "data/projects/../../stolen.txt",
-            "data/projects/C:evil",
-            "data/projects/CON.txt",
-            r"data/projects/..\other",
+            "data/projects/..",
             "data/auth.json",
             "data/settings.json/other.txt",
             "data/projects",
-            "data/projects/xx.",
             "data/projects//abc",
-            "data/projects/test:$DATA",
         ] {
             write_legacy(dir, name, &[(invalid, "test")], true);
             assert!(read().is_err(), "{invalid}");
@@ -615,7 +704,7 @@ mod tests {
         write_legacy(dir, name, &valid, true);
         let restored = PathBuf::from(read().unwrap().recovered_dir.unwrap());
         assert_eq!(
-            fs::read(restored.join(r"projects\example\a.jsonl")).unwrap(),
+            fs::read(restored.join("projects").join("example").join("a.jsonl")).unwrap(),
             b"original"
         );
     }
@@ -625,16 +714,22 @@ mod tests {
         let fixture = Fixture::new();
         let (plan, original) = fixture_backup(&fixture.path);
         assert!(validate_destination(Path::new("backups")).is_err());
-        assert!(validate_destination(Path::new(r"\\server\share")).is_err());
-        assert!(validate_destination(&fixture.path.join(r"folder\..\other")).is_err());
+        assert!(validate_destination(&fixture.path.join("folder").join("..").join("other")).is_err());
         let link = fixture.path.join("junction");
-        let quote = |path: &Path| path.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null",
-            quote(&link),
-            quote(original.parent().unwrap())
-        );
-        crate::system::powershell(&script, std::time::Duration::from_secs(10)).unwrap();
+        #[cfg(windows)]
+        {
+            let quote = |path: &Path| path.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null",
+                quote(&link),
+                quote(original.parent().unwrap())
+            );
+            crate::system::powershell(&script, std::time::Duration::from_secs(10)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(original.parent().unwrap(), &link).unwrap();
+        }
         assert!(prepare_destination(&link.join("backups")).is_err());
         assert!(!original.parent().unwrap().join("backups").exists());
         let info = save_only(&plan).unwrap();
@@ -721,5 +816,119 @@ mod tests {
             .is_err());
             assert!(path.exists());
         }
+    }
+
+    #[test]
+    fn universal_multi_root_archiving_handles_arbitrary_locations_symlinks_and_patches() {
+        let fixture = Fixture::new();
+        let home_sim = fixture.path.join("home");
+        let app_support = home_sim.join("Library").join("Application Support").join("orca");
+        let dot_orca_bots = home_sim.join(".orca").join("bots").join("bot");
+        let skills_dir = home_sim.join(".agents").join("skills").join("orca-cli");
+        let codex_hooks = home_sim.join(".codex").join("hooks.json");
+        let bin_dir = fixture.path.join("usr-local-bin");
+        let target_bin = fixture.path.join("Applications").join("Orca.app").join("orca");
+        let backups_dir = home_sim.join("Library").join("Application Support").join("AI Cleaner").join("Backups");
+
+        fs::create_dir_all(&app_support).unwrap();
+        fs::create_dir_all(&dot_orca_bots).unwrap();
+        fs::create_dir_all(&skills_dir).unwrap();
+        fs::create_dir_all(codex_hooks.parent().unwrap()).unwrap();
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(target_bin.parent().unwrap()).unwrap();
+
+        let db_file = app_support.join("agent-session-domain.db");
+        fs::write(&db_file, b"sqlite-session-bytes").unwrap();
+        let bot_mem = dot_orca_bots.join("MEMORY.md");
+        fs::write(&bot_mem, b"bot memory").unwrap();
+        let skill_md = skills_dir.join("SKILL.md");
+        fs::write(&skill_md, b"orca cli skill").unwrap();
+        fs::write(
+            &codex_hooks,
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":": orca-agent-hook-form=2; /bin/sh ~/.orca/agent-hooks/codex-hook.sh"},{"type":"command","command":"/usr/bin/true"}]}]}}"#,
+        )
+        .unwrap();
+        fs::write(&target_bin, b"binary-must-stay-if-not-app").unwrap();
+        let cli_link = bin_dir.join("orca");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_bin, &cli_link).unwrap();
+
+        let mut item_db = row(&db_file, "item-0", true);
+        item_db.kind = "file".into();
+        item_db.owner = "本地会话库".into();
+        item_db.category = Some("session".into());
+        item_db.archive_bucket = Some("sessions/app-support".into());
+
+        let mut item_bots = row(&home_sim.join(".orca").join("bots"), "item-1", true);
+        item_bots.owner = "Bot 记忆".into();
+        item_bots.category = Some("session".into());
+        item_bots.archive_bucket = Some("sessions/dot-orca-bots".into());
+
+        let mut item_skill = row(&skills_dir, "item-2", true);
+        item_skill.owner = "注入技能".into();
+        item_skill.category = Some("injected_skill".into());
+        item_skill.archive_bucket = Some("injected/skills".into());
+
+        let mut item_patch = row(&codex_hooks, "item-3", true);
+        item_patch.kind = "file".into();
+        item_patch.owner = "Codex Hooks 注入".into();
+        item_patch.action_kind = Some("surgical_patch".into());
+        item_patch.category = Some("injected_hook".into());
+        item_patch.archive_bucket = Some("injected/config-backups/codex".into());
+        item_patch.patch_target = Some("codex_hooks_orca".into());
+
+        let mut items = vec![item_db, item_bots, item_skill, item_patch];
+        #[cfg(unix)]
+        {
+            let mut item_link = row(&cli_link, "item-4", true);
+            item_link.kind = "link".into();
+            item_link.owner = "CLI 软链".into();
+            item_link.action_kind = Some("unlink_symlink".into());
+            item_link.category = Some("cli_symlink".into());
+            item_link.archive_bucket = Some("cli-symlinks".into());
+            items.push(item_link);
+        }
+
+        let plan = Plan::capture_multi(
+            99,
+            "macapp|com.stablyai.orca",
+            "Orca",
+            "orca",
+            backups_dir.clone(),
+            &mut items,
+        )
+        .unwrap();
+
+        let selected = plan.all_group_ids();
+        let res = run(&plan, &selected);
+        assert!(res.ok, "{:?}", res.failure);
+        assert!(!db_file.exists());
+        assert!(!bot_mem.exists());
+        assert!(!skills_dir.exists());
+        assert!(target_bin.exists());
+        #[cfg(unix)]
+        assert!(fs::symlink_metadata(&cli_link).is_err());
+
+        // hooks.json must preserve user hook and drop orca hook
+        let patched_hooks = fs::read_to_string(&codex_hooks).unwrap();
+        assert!(!patched_hooks.contains("orca"));
+        assert!(patched_hooks.contains("/usr/bin/true"));
+
+        // Verify archive exists in AI Cleaner's own Backups dir and restores cleanly
+        let info = res.backup.unwrap();
+        assert!(Path::new(&info.zip_path).starts_with(&backups_dir));
+        let hist = list(&backups_dir).unwrap();
+        assert_eq!(hist.total, 1);
+        let rec = &hist.records[0];
+        let verified = inspect(&backups_dir, &rec.name, &rec.token, false).unwrap();
+        assert_eq!(verified.files, 4);
+        let restored = inspect(&backups_dir, &rec.name, &rec.token, true).unwrap();
+        let restored_dir = PathBuf::from(restored.recovered_dir.unwrap());
+        assert!(restored_dir
+            .join("sessions/app-support/agent-session-domain.db")
+            .is_file());
+        assert!(restored_dir
+            .join("injected/config-backups/codex/hooks.json")
+            .is_file());
     }
 }

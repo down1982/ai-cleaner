@@ -1,4 +1,6 @@
-//! Small Windows integrations. Never execute an application to obtain its icon.
+//! Platform integrations. Never execute an application to obtain its icon.
+#[cfg(windows)]
+mod imp {
 use base64::Engine;
 use std::{collections::HashMap, mem::size_of, os::windows::fs::MetadataExt, path::Path};
 use windows::{
@@ -313,3 +315,148 @@ mod tests {
         }
     }
 }
+}
+
+#[cfg(windows)]
+pub use imp::*;
+
+#[cfg(not(windows))]
+mod imp {
+    use base64::Engine;
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::process::Command;
+
+    pub fn startup_error(details: &str) {
+        let message = format!("AI Cleaner 无法启动。\n\n{details}");
+        eprintln!("{message}");
+        #[cfg(target_os = "macos")]
+        {
+            let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!("display alert \"AI Cleaner\" message \"{escaped}\" as critical");
+            let _ = Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output();
+        }
+    }
+
+    pub fn check_runtime() -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    pub fn choose_directory(_parent: usize, title: &'static str) -> Result<Option<String>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!("POSIX path of (choose folder with prompt \"{escaped}\")");
+            let output = crate::system::probe(
+                Command::new("/usr/bin/osascript").args(["-e", &script]),
+                std::time::Duration::from_secs(120),
+            )?;
+            if output.status.success() {
+                let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let trimmed = raw.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    return Ok(Some("/".to_string()));
+                }
+                return Ok(Some(trimmed.to_string()));
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("-128") || stderr.contains("User canceled") {
+                return Ok(None);
+            }
+            Err(format!("无法选择目录。{}", stderr.trim()))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = title;
+            Err("当前系统暂不支持目录选择器。".into())
+        }
+    }
+
+    pub fn open_directory(path: &Path) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("/usr/bin/open")
+                .arg(path)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = path;
+            Err("当前系统暂不支持打开目录。".into())
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn register_download(_path: &Path, _url: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn icon_data_url(spec: &str) -> Option<String> {
+        let src = Path::new(spec);
+        if !src.is_absolute() || !src.is_file() {
+            return None;
+        }
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let bytes = if ext == "png" {
+            std::fs::read(src).ok()?
+        } else if ext == "icns" {
+            let tmp = std::env::temp_dir().join(format!(
+                "aicleaner-icon-{}-{}.png",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            ));
+            let output = crate::system::probe(
+                Command::new("/usr/bin/sips")
+                    .args(["-s", "format", "png", "-z", "64", "64"])
+                    .arg(src)
+                    .arg("--out")
+                    .arg(&tmp),
+                std::time::Duration::from_secs(5),
+            )
+            .ok()?;
+            let data = if output.status.success() {
+                std::fs::read(&tmp).ok()
+            } else {
+                None
+            };
+            let _ = std::fs::remove_file(&tmp);
+            data?
+        } else {
+            return None;
+        };
+        if bytes.is_empty() || bytes.len() > 512 * 1024 {
+            return None;
+        }
+        Some(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    }
+
+    pub fn icons(batch: Vec<(String, String)>) -> HashMap<String, String> {
+        #[cfg(target_os = "macos")]
+        {
+            batch
+                .into_iter()
+                .filter_map(|(id, spec)| Some((id, icon_data_url(&spec)?)))
+                .collect()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = batch;
+            HashMap::new()
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub use imp::*;

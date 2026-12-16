@@ -1,7 +1,19 @@
 //! Manual updates for the portable Windows client. This channel can save a
 //! verified ZIP only. It cannot supply paths, URLs, commands or run an update.
+#[cfg(windows)]
 mod http;
-#[cfg(test)]
+#[cfg(not(windows))]
+mod http {
+    use crate::transfer::Transfer;
+    pub(super) fn get(
+        _url: &str,
+        _limit: usize,
+        _progress: Option<&mut Transfer<'_>>,
+    ) -> Result<Vec<u8>, String> {
+        Err("当前平台暂不支持自动更新下载。".into())
+    }
+}
+#[cfg(all(test, windows))]
 mod tests;
 
 use crate::{
@@ -15,6 +27,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const DOMAIN: &[u8] = b"AI Cleaner desktop Windows x64 v1\0";
+#[cfg_attr(not(windows), allow(dead_code))]
 const PRODUCTION: &str = include_str!("../updates/production.json");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const MAX_MANIFEST: usize = 16384;
@@ -24,6 +37,7 @@ const INVALID: &str = "软件更新清单无效。";
 const SIGNATURE: &str = "软件更新签名无效，已阻止下载。";
 const EXPIRED: &str = "软件更新清单已过期或尚未生效，请核对系统时间。";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Deployment {
@@ -137,6 +151,12 @@ impl Release {
 
 impl Channel {
     pub fn production() -> Result<Self, String> {
+        #[cfg(not(windows))]
+        {
+            return Err("当前版本暂不支持在线更新通道，请使用本机构建或发布包。".into());
+        }
+        #[cfg(windows)]
+        {
         let config: Deployment = serde_json::from_str(PRODUCTION).map_err(|_| INVALID)?;
         if config.base_url
             != "https://down1982.github.io/ai-cleaner-rules/v1/client/windows-x64/stable"
@@ -152,6 +172,7 @@ impl Channel {
             base: config.base_url,
             key,
         })
+        }
     }
 
     fn verify_manifest(&self, raw: &[u8], now: i64) -> Result<Release, String> {

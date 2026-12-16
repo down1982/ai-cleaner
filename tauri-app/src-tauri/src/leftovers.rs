@@ -1,17 +1,34 @@
 use crate::config::Config;
 use crate::model::{AppEntry, Leftover, ScanResult};
-use crate::util::{env_dir, split_path};
+#[cfg(windows)]
+use crate::util::env_dir;
+use crate::util::{home_dir, split_path};
 use std::collections::BTreeSet;
 use std::fs;
+#[cfg(windows)]
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub fn data_root(profile: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
     let home = env_dir("USERPROFILE").filter(|dir| dir.is_absolute())?;
+    #[cfg(not(windows))]
+    let home = Some(home_dir()).filter(|dir| dir.is_absolute())?;
     match profile {
         "codex" => Some(home.join(".codex")),
         "claude" => Some(home.join(".claude")),
         _ => None,
+    }
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
     }
 }
 
@@ -67,6 +84,10 @@ pub fn backup_preview(app: &AppEntry, config: &Config) -> ScanResult {
 }
 
 fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool) -> ScanResult {
+    #[cfg(target_os = "macos")]
+    if matches!(app.install, crate::model::Install::MacApp { .. }) {
+        return crate::macos::leftovers::scan(app, config, authorized, backup_only);
+    }
     let mut items = Vec::new();
     let mut seen = BTreeSet::new();
     let mut notice = None;
@@ -78,7 +99,7 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             return;
         }
         let (dir_part, name_part) = split_path(path);
-        let link = meta.file_attributes() & 0x400 != 0;
+        let link = is_link(&meta);
         let mut selectable = allowed && !link;
         // Junctions, credentials, unrelated projects and ordinary directory guesses remain read-only.
         if !(meta.is_file() || meta.is_dir()) {
@@ -110,6 +131,10 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             default_selected: selectable,
             backup: false,
             link_target: None,
+            action_kind: None,
+            category: None,
+            archive_bucket: None,
+            patch_target: None,
         });
     };
     let profile = if backup_only {
@@ -122,7 +147,7 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             let blocked = local_items(profile).iter().any(|(relative, _, backup)| {
                 *backup
                     && match fs::symlink_metadata(root.join(relative)) {
-                        Ok(meta) => meta.file_attributes() & 0x400 != 0,
+                        Ok(meta) => is_link(&meta),
                         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
                     }
             });
@@ -147,6 +172,7 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
         };
         add(Path::new(&app.install_location), owner, false, false);
     }
+    #[cfg(windows)]
     if !backup_only
         && config.scan_hidden
         && !app.name.is_empty()

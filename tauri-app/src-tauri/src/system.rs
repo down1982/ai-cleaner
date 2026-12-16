@@ -1,8 +1,11 @@
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 pub fn system_program(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
         .join("System32")
@@ -10,8 +13,9 @@ pub fn system_program(name: &str) -> PathBuf {
 }
 
 pub fn probe(command: &mut Command, timeout: Duration) -> Result<Output, String> {
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     let mut child = command
-        .creation_flags(0x0800_0000)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -52,6 +56,7 @@ pub fn probe(command: &mut Command, timeout: Duration) -> Result<Output, String>
     })
 }
 
+#[cfg(windows)]
 pub fn powershell(script: &str, timeout: Duration) -> Result<String, String> {
     let full = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $ErrorActionPreference = 'Stop'; {script}");
     // The scripts are supplied by the backend. Identifiers passed to them are validated before interpolation.

@@ -1,8 +1,12 @@
-use crate::{clean, model::Leftover, npm, registry, rules, system};
+#[cfg(windows)]
+use crate::{npm, registry, rules, system};
+use crate::{clean, model::Leftover};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(windows)]
 use std::time::Duration;
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
@@ -15,6 +19,7 @@ pub struct Fixture {
 impl Fixture {
     pub fn new() -> Self {
         let base = std::env::temp_dir().canonicalize().unwrap();
+        #[cfg(windows)]
         let base = PathBuf::from(
             base.to_string_lossy()
                 .strip_prefix(r"\\?\")
@@ -33,17 +38,25 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        let matches_self = self.path.canonicalize().ok().is_some_and(|actual| {
+            actual
+                .to_string_lossy()
+                .strip_prefix(r"\\?\")
+                .is_some_and(|p| Path::new(p) == self.path)
+        });
+        #[cfg(not(windows))]
+        let matches_self = self
+            .path
+            .canonicalize()
+            .ok()
+            .is_some_and(|actual| actual == self.path);
         if self.path.parent() == Some(&self.base)
             && self
                 .path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with("aicleaner-test-"))
-            && self.path.canonicalize().ok().is_some_and(|actual| {
-                actual
-                    .to_string_lossy()
-                    .strip_prefix(r"\\?\")
-                    .is_some_and(|p| Path::new(p) == self.path)
-            })
+            && matches_self
         {
             let _ = fs::remove_dir_all(&self.path);
         }
@@ -65,6 +78,10 @@ pub(crate) fn row(path: &Path, id: &str, selectable: bool) -> Leftover {
         default_selected: selectable,
         backup: selectable,
         link_target: None,
+        action_kind: None,
+        category: None,
+        archive_bucket: None,
+        patch_target: None,
     }
 }
 
@@ -183,6 +200,7 @@ fn hardlinks_cannot_enter_a_cleanup_plan() {
     assert!(outside.is_file() && link.is_file());
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "requires installed Node/npm; creates and uninstalls only a temporary package"]
 fn npm_uninstall_targets_the_discovered_prefix_and_shims() {
@@ -240,6 +258,7 @@ fn npm_uninstall_targets_the_discovered_prefix_and_shims() {
     assert!(prefixes[1].join("aicleaner-fixture.cmd").is_file());
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "read-only check for the Codex and Claude Code installations on the user's PC"]
 fn local_inventory_recognizes_codex_and_claude_code() {
@@ -270,6 +289,7 @@ fn local_inventory_recognizes_codex_and_claude_code() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "read-only check for the local PATH Codex launcher"]
 fn local_inventory_recognizes_standalone_codex() {

@@ -32,9 +32,17 @@ async function updateRules() {
     await refreshRules();
   }
 }
-function settings() {
+async function settings() {
   if (ui.view!=='list'||ui.busy||!ui.config) return;
   const cfg=ui.config;
+  let helper=null;
+  try { helper=await invoke('helper_status'); } catch { helper=null; }
+  const helperSection=helper && !helper.authorized ?
+    '<fieldset><legend>系统目录清理授权（仅需一次）</legend>'+
+    '<div class="rule-actions"><span id="helper-detail">'+esc(helper.message)+'</span><button id="install-helper">完成授权…</button></div>'+
+    '<p class="note">安装时授权一次后，后续卸载 /Applications 权限应用或 /usr/local/bin 软链将直接沿用授权。</p></fieldset>' :
+    helper && helper.installed ?
+    '<fieldset><legend>系统目录清理授权</legend><p class="note">'+esc(helper.message)+'</p></fieldset>' : '';
   showDialog('设置',
     '<fieldset><legend>备份位置</legend>'+
     '<div class="edit-row"><input id="backup-dir" aria-label="备份目录" spellcheck="false" value="'+esc(cfg.backupDir)+'">'+
@@ -43,6 +51,7 @@ function settings() {
     '<p class="note">ZIP 未加密，可能包含对话和配置中的敏感信息。建议避开共享或同步目录。</p></fieldset>'+
     '<fieldset><legend>预览范围</legend>'+
     '<label><input type="checkbox" id="scan-hidden" '+(cfg.scanHidden?'checked':'')+'> 查找应用数据目录中的同名文件夹（只读）</label></fieldset>'+
+    helperSection+
     '<fieldset><legend>AI 应用识别规则</legend>'+
     '<label><input type="checkbox" id="auto-update" '+(cfg.autoUpdateRules?'checked':'')+'> 启动时及运行期间每小时检查一次签名更新</label>'+
     '<div class="rule-actions"><span id="rule-detail">'+esc(ruleLabel(ui.rules,true))+'</span><button id="check-rules" '+
@@ -52,10 +61,19 @@ function settings() {
     '<button data-close id="settings-cancel">取消</button><button id="settings-save" class="primary">保存</button>',
     '#backup-dir','settings');
   if (ui.settingsError) inlineError(ui.settingsError);
+  if ($('#install-helper')) {
+    $('#install-helper').onclick=async () => {
+      try {
+        const res=await work('正在安装系统授权助手…','请在系统弹窗中输入密码或使用触控 ID（仅需一次）。',()=>invoke('install_helper'));
+        if ($('#helper-detail')) $('#helper-detail').textContent=res.message;
+        $('#install-helper').disabled=res.authorized;
+      } catch(error) { inlineError(error); }
+    };
+  }
   $('#pick-dir').onclick=async () => {
     try {
       const field=$('#backup-dir');
-      const result=await work('选择备份目录','请在 Windows 文件夹选择窗口中选择位置。',()=>invoke('choose_directory'));
+      const result=await work('选择备份目录','请在系统文件夹选择窗口中选择位置。',()=>invoke('choose_directory'));
       if (result) field.value=result;
       field.focus();
     } catch(error) {inlineError(error);}
@@ -74,7 +92,7 @@ function settings() {
 
 function diagnostics() {
   const sources = ui.partial.length ? '未完成 '+ui.partial.join('、') : ui.loading ? '扫描中' : ui.error ? '扫描失败' : '完成';
-  return ['AI Cleaner '+ui.version+'  /  Windows x64',
+  return ['AI Cleaner '+ui.version,
     '扫描状态  '+sources, '软件数量  '+ui.apps.length+'    AI 应用  '+ui.apps.filter(a=>a.aiProfile).length+
     '    支持备份  '+ui.apps.filter(a=>a.backupProfile).length,
     '识别规则  '+ruleLabel(ui.rules,true), '规则自动更新  '+(ui.config?.autoUpdateRules?'开':'关'),
@@ -84,7 +102,7 @@ function help() {
   if (ui.busy) return;
   showDialog('使用帮助与关于',
     '<div class="brand"><img src="icon.png" width="36" height="36" alt=""><div><h3>AI Cleaner</h3><div id="product-description">卸载 AI 工具</div>'+
-    '<span class="note">版本 '+esc(ui.version)+'　Windows x64 便携试用版</span></div></div>'+
+    '<span class="note">版本 '+esc(ui.version)+'</span></div></div>'+
     '<h4>备份与恢复</h4><p>选中支持备份的应用，点“备份会话…” → “只备份”。在“备份记录”中校验 ZIP 或恢复到新目录。原文件不变。</p>'+
     '<h4>卸载</h4><p>Ctrl+F 搜索，↑ ↓ 选择，F5 刷新。卸载程序可能删除数据，请先备份。独立 CLI 仅供查看。</p>'+
     '<h4>数据与隐私</h4><p>ZIP 未加密，只含预览列出的本地文件。软件清单和会话不上传。规则自动更新可在设置中关闭，软件更新需手动检查。</p>'+
@@ -108,7 +126,7 @@ async function checkClientUpdate() {
   message.className='note';
   message.textContent='正在检查软件更新…';
   try {
-    const update=await work('正在检查软件更新…','只请求 Windows 便携版更新清单。',()=>invoke('check_client'));
+    const update=await work('正在检查软件更新…','正在请求签名更新清单。',()=>invoke('check_client'));
     if(!update){
       message.textContent='当前已是最新版本。';
       return;
@@ -145,7 +163,8 @@ function askUninstall(app) {
   if (!app?.canUninstall || !canActOn(app)) return;
   const manager=app.kind==='npm' ? '将从下面的全局安装目录卸载此 npm 包。' :
     app.kind==='msix' ? 'Windows 将为当前用户移除此应用，应用自身的数据也可能被删除。' :
-    '将启动此软件的卸载程序，可能出现 Windows 权限提示。';
+    app.installType.includes('macOS') ? '将停止相关后台进程与 launchd 服务并移除应用本体，随后可在残留页统一归档至 AI Cleaner 自有目录后清理。' :
+    '将启动此软件的卸载程序，可能出现系统权限提示。';
   const shared = ui.apps.some(other=>other.id!==app.id && app.backupProfile && other.backupProfile===app.backupProfile);
   const message=app.backupProfile ? (shared?'检测到多个安装可能共用会话。请先备份，卸载后会重新检查共享情况。':'请先备份重要数据。卸载后的残留需要另行预览和确认。')
     :'卸载程序可能自行移除数据。AI Cleaner 对此安装来源的残留只提供预览。';

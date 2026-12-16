@@ -1,17 +1,26 @@
+#[cfg(windows)]
 use crate::model::{AppEntry, Install};
+#[cfg(windows)]
 use crate::{system, util};
+#[cfg(windows)]
 use serde::Deserialize;
+#[cfg(windows)]
 use std::collections::BTreeSet;
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::{Command, ExitStatus};
+#[cfg(windows)]
 use std::time::Duration;
 
+#[cfg(windows)]
 #[derive(Clone)]
 struct Npm {
     node: PathBuf,
     cli: PathBuf,
 }
 
+#[cfg(windows)]
 fn providers() -> Vec<Npm> {
     let mut paths = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
@@ -44,6 +53,7 @@ fn providers() -> Vec<Npm> {
         .collect()
 }
 
+#[cfg(windows)]
 fn local_absolute(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     path.is_absolute()
@@ -53,6 +63,7 @@ fn local_absolute(path: &Path) -> bool {
             .any(|part| matches!(part, Component::ParentDir))
 }
 
+#[cfg(windows)]
 fn config_path(value: &str) -> Result<PathBuf, ()> {
     let value = value.trim();
     let value = if value.starts_with('"') && value.ends_with('"') {
@@ -96,14 +107,17 @@ fn config_path(value: &str) -> Result<PathBuf, ()> {
     local_absolute(&resolved).then_some(resolved).ok_or(())
 }
 
+#[cfg(windows)]
 const SUBST_OPEN: &str = "${";
 
+#[cfg(windows)]
 #[derive(Default)]
 struct Locations {
     prefix: Option<PathBuf>,
     global: Option<PathBuf>,
 }
 
+#[cfg(windows)]
 fn read_locations(file: &Path) -> Result<Locations, ()> {
     use std::io::Read;
     if !local_absolute(file) {
@@ -137,6 +151,7 @@ fn read_locations(file: &Path) -> Result<Locations, ()> {
     Ok(result)
 }
 
+#[cfg(windows)]
 fn environment_path(name: &str) -> Result<Option<PathBuf>, ()> {
     std::env::var_os(name)
         .filter(|s| !s.is_empty())
@@ -144,6 +159,7 @@ fn environment_path(name: &str) -> Result<Option<PathBuf>, ()> {
         .transpose()
 }
 
+#[cfg(windows)]
 // Resolve Windows npm global paths as data. Inventory must not execute PATH programs or scripts.
 fn prefix(npm: &Npm) -> Result<PathBuf, ()> {
     if let Some(prefix) = environment_path("NPM_CONFIG_PREFIX")? {
@@ -168,6 +184,7 @@ fn prefix(npm: &Npm) -> Result<PathBuf, ()> {
     Ok(read_locations(&global_file)?.prefix.unwrap_or(default))
 }
 
+#[cfg(windows)]
 #[derive(Deserialize)]
 struct Package {
     name: String,
@@ -177,6 +194,7 @@ struct Package {
     author: serde_json::Value,
 }
 
+#[cfg(windows)]
 // Package author fields may contain a contact address or URL. Only expose the display name.
 fn publisher(author: &serde_json::Value) -> String {
     let name = author
@@ -215,6 +233,7 @@ pub fn valid_name(name: &str) -> bool {
     valid_part(name)
 }
 
+#[cfg(windows)]
 fn read_package(dir: &Path) -> Option<Result<Package, ()>> {
     use std::io::Read;
     let file = match std::fs::File::open(dir.join("package.json")) {
@@ -230,6 +249,7 @@ fn read_package(dir: &Path) -> Option<Result<Package, ()>> {
     Some(serde_json::from_slice(&data).map_err(|_| ()))
 }
 
+#[cfg(windows)]
 fn packages(root: &Path) -> (Vec<(PathBuf, Package)>, bool) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return (vec![], false);
@@ -271,6 +291,7 @@ fn packages(root: &Path) -> (Vec<(PathBuf, Package)>, bool) {
     (result, complete)
 }
 
+#[cfg(windows)]
 pub fn installed() -> (Vec<AppEntry>, bool) {
     let mut output = vec![];
     let mut seen = BTreeSet::new();
@@ -326,6 +347,7 @@ pub fn installed() -> (Vec<AppEntry>, bool) {
     (output, complete)
 }
 
+#[cfg(windows)]
 fn add_root(
     output: &mut Vec<AppEntry>,
     seen: &mut BTreeSet<String>,
@@ -380,6 +402,7 @@ fn add_root(
     complete
 }
 
+#[cfg(windows)]
 pub fn local_profile(name: &str) -> Option<&'static str> {
     match name {
         "@openai/codex" => Some("codex"),
@@ -388,6 +411,7 @@ pub fn local_profile(name: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(windows)]
 pub fn uninstall(
     node: &Path,
     cli: &Path,
@@ -439,7 +463,7 @@ pub fn uninstall(
     Ok(output.status)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::tests::Fixture;

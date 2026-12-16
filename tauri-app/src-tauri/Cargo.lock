@@ -24,6 +24,8 @@ dependencies = [
  "base64 0.21.7",
  "chrono",
  "ed25519-dalek",
+ "libc",
+ "plist",
  "png",
  "serde",
  "serde_json",

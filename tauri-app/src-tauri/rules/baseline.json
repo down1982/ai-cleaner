@@ -159,6 +159,9 @@
     },
     {
       "id": "orca",
+      "bundleIds": [
+        "com.stablyai.orca"
+      ],
       "win32": [
         {
           "name": "Orca",

@@ -95,7 +95,10 @@ function fullName(app) {
 function sourceLabel(app) {
   if (app.kind==='msix') return 'MSIX';
   if (app.kind==='cli') return '独立 CLI · PATH';
-  if (app.kind==='app') return app.installType.includes('MSI') ? 'Windows · MSI' : 'Windows';
+  if (app.kind==='app') {
+    if (app.installType.includes('macOS')) return 'macOS';
+    return app.installType.includes('MSI') ? 'Windows · MSI' : 'Windows';
+  }
   return app.installType;
 }
 function selectedApp() {

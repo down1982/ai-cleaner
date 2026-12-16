@@ -47,6 +47,10 @@ pub enum Install {
         package: String,
     },
     StandaloneCli(CliProduct),
+    MacApp {
+        bundle_id: String,
+        app_path: PathBuf,
+    },
     Other,
 }
 
@@ -122,6 +126,14 @@ pub struct Leftover {
     pub default_selected: bool,
     pub backup: bool,
     pub link_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_bucket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_target: Option<String>,
 }
 
 #[derive(Serialize, Clone)]

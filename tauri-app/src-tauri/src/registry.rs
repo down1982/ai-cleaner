@@ -1,18 +1,25 @@
-use crate::model::{AppEntry, Install, RegistryBranch};
+use crate::model::{AppEntry, Install};
+#[cfg(windows)]
+use crate::model::RegistryBranch;
+#[cfg(windows)]
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
     MsiGetProductInfoW, MsiQueryProductStateW, INSTALLPROPERTY_ASSIGNMENTTYPE,
     INSTALLPROPERTY_INSTALLEDPRODUCTNAME, INSTALLPROPERTY_PUBLISHER, INSTALLSTATE_DEFAULT,
     INSTALLSTATE_UNKNOWN,
 };
+#[cfg(windows)]
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+#[cfg(windows)]
 use winreg::RegKey;
 
+#[cfg(windows)]
 struct Hive {
     root: RegKey,
     path: &'static str,
     scope: &'static str,
 }
 
+#[cfg(windows)]
 fn hive_for(branch: RegistryBranch) -> Hive {
     match branch {
         RegistryBranch::Machine64 => Hive {
@@ -33,6 +40,7 @@ fn hive_for(branch: RegistryBranch) -> Hive {
     }
 }
 
+#[cfg(windows)]
 fn string_val(key: &RegKey, name: &str) -> String {
     key.get_value::<String, _>(name)
         .unwrap_or_default()
@@ -40,6 +48,7 @@ fn string_val(key: &RegKey, name: &str) -> String {
         .to_string()
 }
 
+#[cfg(windows)]
 fn raw_date(key: &RegKey) -> String {
     if let Ok(v) = key.get_value::<String, _>("InstallDate") {
         return v;
@@ -49,6 +58,7 @@ fn raw_date(key: &RegKey) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
 fn format_date(raw: &str) -> String {
     let d: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
     if d.len() == 8 {
@@ -58,6 +68,7 @@ fn format_date(raw: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn product_code(value: &str) -> bool {
     value.len() == 38
         && value.bytes().enumerate().all(|(index, ch)| match index {
@@ -68,6 +79,7 @@ fn product_code(value: &str) -> bool {
         })
 }
 
+#[cfg(windows)]
 fn msi_info(code: &[u16], property: windows_sys::core::PCWSTR) -> Option<String> {
     let mut value = [0u16; 1024];
     let mut len = value.len() as u32;
@@ -78,6 +90,7 @@ fn msi_info(code: &[u16], property: windows_sys::core::PCWSTR) -> Option<String>
         .flatten()
 }
 
+#[cfg(windows)]
 fn msi_scope(
     code: &str,
     branch: RegistryBranch,
@@ -104,6 +117,7 @@ fn msi_scope(
     }
 }
 
+#[cfg(windows)]
 fn removal_permitted(key: &RegKey) -> bool {
     match key.get_value::<u32, _>("NoRemove") {
         Ok(value) => value == 0,
@@ -111,6 +125,7 @@ fn removal_permitted(key: &RegKey) -> bool {
     }
 }
 
+#[cfg(windows)]
 fn registry_apps() -> (Vec<AppEntry>, bool) {
     let mut out = Vec::new();
     let mut complete = true;
@@ -213,6 +228,7 @@ impl Inventory {
             Install::Win32 { .. } => self.win32_complete,
             Install::Npm { .. } => self.npm_complete,
             Install::Msix { .. } => self.msix_complete,
+            Install::MacApp { .. } => self.win32_complete,
             _ => false,
         }
     }
@@ -251,12 +267,22 @@ pub struct Scan {
 
 impl Scan {
     pub fn start() -> Self {
+        #[cfg(windows)]
         let desktop = std::thread::spawn(registry_apps);
+        #[cfg(target_os = "macos")]
+        let desktop = std::thread::spawn(crate::macos::apps::installed);
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        let desktop = std::thread::spawn(|| (Vec::new(), true));
+
+        #[cfg(windows)]
         let packages = std::thread::spawn(|| {
             let (mut npm, complete) = crate::npm::installed();
             npm.extend(crate::cli::installed(&npm));
             (npm, complete)
         });
+        #[cfg(not(windows))]
+        let packages = std::thread::spawn(|| (Vec::new(), true));
+
         Self { desktop, packages }
     }
 
@@ -265,55 +291,73 @@ impl Scan {
         rules: &crate::rules::Catalog,
         preview: Option<impl Fn(Vec<AppEntry>)>,
     ) -> Inventory {
-        let (sender, msix) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(crate::msix::Snapshot::scan());
-        });
-        let (mut apps, win32_complete) = self.desktop.join().unwrap_or_default();
-        let ready = msix.try_recv().ok();
-        let publish = |mut list: Vec<AppEntry>| {
-            if let Some(send) = &preview {
-                classify(&mut list, rules);
-                // Previews may include unverified package policies. Never
-                // issue action tokens until the inventory has settled.
-                for app in &mut list {
-                    app.action_token.clear();
+        #[cfg(windows)]
+        {
+            let (sender, msix) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::msix::Snapshot::scan());
+            });
+            let (mut apps, win32_complete) = self.desktop.join().unwrap_or_default();
+            let ready = msix.try_recv().ok();
+            let publish = |mut list: Vec<AppEntry>| {
+                if let Some(send) = &preview {
+                    classify(&mut list, rules);
+                    // Previews may include unverified package policies. Never
+                    // issue action tokens until the inventory has settled.
+                    for app in &mut list {
+                        app.action_token.clear();
+                    }
+                    send(list);
                 }
-                send(list);
+            };
+            let show_early = preview.is_some() && !apps.is_empty() && !self.packages.is_finished();
+            if show_early {
+                publish(apps.clone());
             }
-        };
-        let show_early = preview.is_some() && !apps.is_empty() && !self.packages.is_finished();
-        if show_early {
-            publish(apps.clone());
-        }
-        let (packages, npm_complete) = self.packages.join().unwrap_or_default();
-        apps.extend(packages);
-        if !show_early && preview.is_some() && !apps.is_empty() && ready.is_none() {
-            publish(apps.clone());
-        }
-        let msix = ready
-            .or_else(|| msix.recv_timeout(std::time::Duration::from_secs(16)).ok())
-            .and_then(Result::ok);
-        let mut msix_complete = false;
-        if let Some(snapshot) = msix {
-            if preview.is_some() {
-                if let Some(rows) = snapshot.preview() {
-                    let mut list = apps.clone();
-                    list.extend(rows);
-                    publish(list);
+            let (packages, npm_complete) = self.packages.join().unwrap_or_default();
+            apps.extend(packages);
+            if !show_early && preview.is_some() && !apps.is_empty() && ready.is_none() {
+                publish(apps.clone());
+            }
+            let msix = ready
+                .or_else(|| msix.recv_timeout(std::time::Duration::from_secs(16)).ok())
+                .and_then(Result::ok);
+            let mut msix_complete = false;
+            if let Some(snapshot) = msix {
+                if preview.is_some() {
+                    if let Some(rows) = snapshot.preview() {
+                        let mut list = apps.clone();
+                        list.extend(rows);
+                        publish(list);
+                    }
                 }
+                let (rows, checked) = snapshot.resolve();
+                msix_complete = checked;
+                apps.extend(rows);
             }
-            let (rows, checked) = snapshot.resolve();
-            msix_complete = checked;
-            apps.extend(rows);
+            classify(&mut apps, rules);
+            Inventory {
+                apps,
+                complete: npm_complete && msix_complete && win32_complete,
+                win32_complete,
+                npm_complete,
+                msix_complete,
+            }
         }
-        classify(&mut apps, rules);
-        Inventory {
-            apps,
-            complete: npm_complete && msix_complete && win32_complete,
-            win32_complete,
-            npm_complete,
-            msix_complete,
+        #[cfg(not(windows))]
+        {
+            let _ = preview;
+            let (mut apps, win32_complete) = self.desktop.join().unwrap_or_default();
+            let (packages, npm_complete) = self.packages.join().unwrap_or_default();
+            apps.extend(packages);
+            classify(&mut apps, rules);
+            Inventory {
+                apps,
+                complete: win32_complete && npm_complete,
+                win32_complete,
+                npm_complete,
+                msix_complete: true,
+            }
         }
     }
 }
@@ -341,12 +385,26 @@ pub fn standalone_cli(profile: &str) -> bool {
         "claude" => "claude",
         _ => return false,
     };
-    let names = ["exe", "cmd", "ps1"].map(|ext| format!("{name}.{ext}"));
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path)
-            .any(|dir| dir.is_absolute() && names.iter().any(|file| dir.join(file).is_file()))
-    })
+    #[cfg(windows)]
+    {
+        let names = ["exe", "cmd", "ps1"].map(|ext| format!("{name}.{ext}"));
+        return std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .any(|dir| dir.is_absolute() && names.iter().any(|file| dir.join(file).is_file()))
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .any(|dir| dir.is_absolute() && dir.join(name).is_file())
+        })
+    }
 }
+
+#[cfg(windows)]
+mod win_uninstall {
+    use super::*;
 
 // A bootstrapper may return success before its child finishes. Only poll the
 // original registration. Never start the uninstaller twice, even on timeout.
@@ -586,3 +644,7 @@ mod tests {
         ));
     }
 }
+}
+
+#[cfg(windows)]
+pub use win_uninstall::{confirm_win32_removal, expand, uninstall_win32};

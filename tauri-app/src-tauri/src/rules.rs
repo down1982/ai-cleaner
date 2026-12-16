@@ -1,21 +1,26 @@
 use crate::model::{AppEntry, CliProduct, Install};
+#[cfg(windows)]
+use crate::util;
 use crate::util::from_hex;
-use crate::{system, util};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
+#[cfg(windows)]
 use std::time::Duration;
 
 const MAX_BUNDLE: usize = 512 * 1024;
 const MAX_AGE: i64 = 30 * 86400;
 const DOMAIN: &[u8] = b"AI Cleaner Windows catalog v1\0";
 const EMBEDDED: &str = include_str!("../rules/baseline.json");
+#[cfg_attr(not(windows), allow(dead_code))]
 const PRODUCTION: &str = include_str!("../rules/production.json");
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -35,6 +40,8 @@ struct Profile {
     msix: Vec<String>,
     #[serde(default)]
     win32: Vec<WinRule>,
+    #[serde(default, rename = "bundleIds")]
+    bundle_ids: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -73,6 +80,7 @@ struct Cache {
     etag: Option<String>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Deployment {
@@ -81,6 +89,7 @@ struct Deployment {
 }
 
 pub struct Updates {
+    #[cfg_attr(not(windows), allow(dead_code))]
     base: String,
     key: VerifyingKey,
     dir: PathBuf,
@@ -175,6 +184,10 @@ impl Catalog {
                                 .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
                 }),
                 Install::StandaloneCli(product) => profile.id == product.profile(),
+                Install::MacApp { bundle_id, .. } => profile
+                    .bundle_ids
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(bundle_id)),
                 Install::Other => false,
             })
             .map(|profile| profile.id.as_str())
@@ -191,6 +204,12 @@ fn hex_sha256(bytes: &[u8]) -> String {
 
 impl Updates {
     pub fn configured() -> Option<Self> {
+        #[cfg(not(windows))]
+        {
+            return None;
+        }
+        #[cfg(windows)]
+        {
         if option_env!("AICLEANER_RULES_OFFLINE") == Some("1") {
             return None;
         }
@@ -216,6 +235,7 @@ impl Updates {
             key,
             dir,
         })
+        }
     }
 
     fn metadata(&self, envelope: &Signed) -> Result<Manifest, String> {
@@ -290,6 +310,7 @@ impl Updates {
         loaded.unwrap_or_else(|| (Catalog::baseline(), None))
     }
 
+    #[cfg(windows)]
     fn get(
         &self,
         name: &str,
@@ -305,7 +326,7 @@ impl Updates {
         #[cfg(not(test))]
         let protocol = "=https";
         let url = format!("{}/{}", self.base, name);
-        let mut command = Command::new(system::system_program("curl.exe"));
+        let mut command = Command::new(crate::system::system_program("curl.exe"));
         command.args([
             "-q",
             "--fail",
@@ -325,7 +346,7 @@ impl Updates {
         if let Some(etag) = etag {
             command.args(["--header", &format!("If-None-Match: {etag}")]);
         }
-        let output = system::probe(command.args(["--", &url]), Duration::from_secs(10))?;
+        let output = crate::system::probe(command.args(["--", &url]), Duration::from_secs(10))?;
         if !output.status.success() || output.stdout.len() > max + 260 {
             return Err("规则服务暂不可用。".into());
         }
@@ -338,6 +359,16 @@ impl Updates {
             }
             _ => Err("规则服务返回了无效响应。".into()),
         }
+    }
+
+    #[cfg(not(windows))]
+    fn get(
+        &self,
+        _name: &str,
+        _max: usize,
+        _etag: Option<&str>,
+    ) -> Result<Option<(String, Option<String>)>, String> {
+        Err("当前系统暂不支持在线规则更新。".into())
     }
 
     pub fn refresh(&self) -> Result<Option<u64>, String> {
@@ -356,11 +387,11 @@ impl Updates {
             return Err("规则清单已过期或尚未生效。".into());
         }
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let _lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .share_mode(0)
+        let mut lock_opts = OpenOptions::new();
+        lock_opts.create(true).truncate(false).write(true);
+        #[cfg(windows)]
+        lock_opts.share_mode(0);
+        let _lock = lock_opts
             .open(self.dir.join("update.lock"))
             .map_err(|e| e.to_string())?;
         if let Some((_, cached)) = self.cache() {
@@ -427,7 +458,9 @@ fn publish_cache(dir: &Path, raw: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::net::{TcpListener, TcpStream};
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
 
     #[test]
@@ -477,7 +510,9 @@ mod tests {
         .is_err());
     }
 
+    #[cfg(windows)]
     struct Server(std::process::Child);
+    #[cfg(windows)]
     impl Drop for Server {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -485,6 +520,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "runs the release publisher and HTTP API with a temporary signing key"]
     fn published_rules_validate_and_survive_network_loss() {

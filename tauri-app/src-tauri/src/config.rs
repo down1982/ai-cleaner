@@ -13,11 +13,15 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        #[cfg(windows)]
+        let backup_dir = crate::util::documents_dir()
+            .join("AI Cleaner Backups")
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(not(windows))]
+        let backup_dir = app_dir().join("Backups").to_string_lossy().into_owned();
         Config {
-            backup_dir: crate::util::documents_dir()
-                .join("AI Cleaner Backups")
-                .to_string_lossy()
-                .into_owned(),
+            backup_dir,
             scan_hidden: true,
             auto_update_rules: true,
         }
@@ -25,9 +29,25 @@ impl Default for Config {
 }
 
 pub fn app_dir() -> PathBuf {
-    crate::util::env_dir("LOCALAPPDATA")
-        .unwrap_or_else(crate::util::home_dir)
-        .join("AICleaner")
+    #[cfg(windows)]
+    {
+        crate::util::env_dir("LOCALAPPDATA")
+            .unwrap_or_else(crate::util::home_dir)
+            .join("AICleaner")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::util::home_dir()
+            .join("Library")
+            .join("Application Support")
+            .join("AI Cleaner")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        crate::util::env_dir("XDG_DATA_HOME")
+            .unwrap_or_else(|| crate::util::home_dir().join(".local").join("share"))
+            .join("ai-cleaner")
+    }
 }
 
 fn config_path() -> PathBuf {
@@ -79,7 +99,14 @@ fn commit(path: &Path, config: &Config) -> Result<(), String> {
 }
 
 pub fn save(mut config: Config) -> Result<Config, String> {
-    config.backup_dir = config.backup_dir.trim().replace('/', "\\");
+    #[cfg(windows)]
+    {
+        config.backup_dir = config.backup_dir.trim().replace('/', "\\");
+    }
+    #[cfg(not(windows))]
+    {
+        config.backup_dir = config.backup_dir.trim().to_owned();
+    }
     let target = Path::new(&config.backup_dir);
     crate::clean::validate_destination(target).map_err(|e| e.to_string())?;
     // Keep a single canonical spelling for handle checks, including drive-root destinations.

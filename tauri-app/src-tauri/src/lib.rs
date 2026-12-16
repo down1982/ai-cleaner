@@ -1,21 +1,25 @@
-mod clean;
+pub mod clean;
+#[cfg(windows)]
 mod cli;
 mod client;
-mod config;
+pub mod config;
 mod folders;
-mod leftovers;
-mod model;
+pub mod leftovers;
+#[cfg(target_os = "macos")]
+pub mod macos;
+pub mod model;
+#[cfg(windows)]
 mod msix;
 mod npm;
-mod platform;
-mod registry;
-mod rules;
-mod system;
+pub mod platform;
+pub mod registry;
+pub mod rules;
+pub mod system;
 #[cfg(test)]
 mod tests;
-mod transfer;
-mod util;
-mod workflow;
+pub mod transfer;
+pub mod util;
+pub mod workflow;
 
 use config::Config;
 use model::{
@@ -23,8 +27,12 @@ use model::{
 };
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -80,17 +88,25 @@ impl Backend {
         self.session.try_lock().map_err(|_| BUSY.into())
     }
 
-    // Windows releases the lock if a second instance crashes. An old lock file is harmless.
+    // OS releases the lock if a second instance crashes. An old lock file is harmless.
     fn writer(&self) -> Result<File, String> {
         let dir = config::app_dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("无法访问设置目录。{e}"))?;
-        OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .share_mode(0)
+        let mut opts = OpenOptions::new();
+        opts.create(true).truncate(false).write(true);
+        #[cfg(windows)]
+        opts.share_mode(0);
+        let file = opts
             .open(dir.join("operation.lock"))
-            .map_err(|e| format!("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。{e}"))
+            .map_err(|e| format!("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。{e}"))?;
+        #[cfg(unix)]
+        {
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                return Err("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。".into());
+            }
+        }
+        Ok(file)
     }
 
     fn catalog(&self) -> rules::Catalog {
@@ -276,10 +292,12 @@ fn run_uninstall(
         return Err("此安装实例仅供查看。".into());
     }
     let exit_code = match &app.install {
+        #[cfg(windows)]
         Install::Msix { full_name, family } => {
             msix::uninstall(full_name, family)?;
             0
         }
+        #[cfg(windows)]
         Install::Npm {
             node,
             cli,
@@ -289,8 +307,11 @@ fn run_uninstall(
             npm::uninstall(node, cli, prefix, package)?;
             0
         }
+        #[cfg(windows)]
         Install::Win32 { .. } => registry::uninstall_win32(&app)?,
-        Install::StandaloneCli(_) | Install::Other => return Err("此安装来源仅供查看。".into()),
+        #[cfg(target_os = "macos")]
+        Install::MacApp { .. } => macos::process::uninstall_mac_app(&app)?,
+        _ => return Err("此安装来源仅供查看。".into()),
     };
     match exit_code {
         0 => {}
@@ -304,9 +325,16 @@ fn run_uninstall(
         code => return Err(format!("卸载程序返回 {code}，请确认卸载状态。")),
     }
 
+    #[cfg(windows)]
     let removed = if matches!(app.install, Install::Win32 { .. }) {
         registry::confirm_win32_removal(&app)
     } else {
+        let inventory = state.inventory();
+        inventory.checked_source(&app.install)
+            && !inventory.apps.iter().any(|entry| entry.id == app.id)
+    };
+    #[cfg(not(windows))]
+    let removed = {
         let inventory = state.inventory();
         inventory.checked_source(&app.install)
             && !inventory.apps.iter().any(|entry| entry.id == app.id)
@@ -360,7 +388,13 @@ fn choose_backup_folder(
     state: State<'_, Arc<Backend>>,
 ) -> Result<Option<folders::Selection>, String> {
     let mut session = state.begin()?;
+    #[cfg(windows)]
     let parent = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    #[cfg(not(windows))]
+    let parent = {
+        let _ = window;
+        0usize
+    };
     session.folders.choose(
         parent,
         purpose,
@@ -444,7 +478,13 @@ fn save_config(config: Config, state: State<'_, Arc<Backend>>) -> Result<Config,
 
 #[tauri::command(async)]
 fn choose_directory(window: tauri::Window) -> Result<Option<String>, String> {
+    #[cfg(windows)]
     let parent = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    #[cfg(not(windows))]
+    let parent = {
+        let _ = window;
+        0usize
+    };
     platform::choose_directory(parent, "选择 AI Cleaner 备份目录")
 }
 
@@ -497,7 +537,10 @@ fn download_client(
         .as_ref()
         .filter(|r| r.version == version && r.sha256 == sha256)
         .ok_or("更新清单已变化，请重新检查。")?;
+    #[cfg(windows)]
     let parent = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    #[cfg(not(windows))]
+    let parent = 0usize;
     let Some(dir) =
         platform::choose_directory(parent, "选择位置，将在此新建文件夹保存已验证的 ZIP")?
     else {
@@ -529,11 +572,63 @@ fn open_path(path: String, state: State<'_, Arc<Backend>>) -> Result<(), String>
     } else {
         return Err("目录已变化，请重新打开备份记录。".into());
     }
+    #[cfg(windows)]
     Command::new(system::system_program(r"..\explorer.exe"))
         .arg(directory)
         .spawn()
         .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    platform::open_directory(directory)?;
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HelperStatusDto {
+    installed: bool,
+    authorized: bool,
+    version: Option<String>,
+    message: String,
+}
+
+#[tauri::command]
+fn helper_status() -> HelperStatusDto {
+    #[cfg(target_os = "macos")]
+    {
+        let st = macos::helper::status();
+        HelperStatusDto {
+            installed: st.installed,
+            authorized: st.authorized,
+            version: st.version,
+            message: st.message,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        HelperStatusDto {
+            installed: true,
+            authorized: true,
+            version: None,
+            message: String::new(),
+        }
+    }
+}
+
+#[tauri::command(async)]
+fn install_helper() -> Result<HelperStatusDto, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let src = macos::helper::default_helper_source()?;
+        let st = macos::helper::install_from_binary(&src)?;
+        return Ok(HelperStatusDto {
+            installed: st.installed,
+            authorized: st.authorized,
+            version: st.version,
+            message: st.message,
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("仅 macOS 支持安装特权授权助手。".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -580,7 +675,9 @@ pub fn run() {
             check_rules,
             check_client,
             download_client,
-            open_path
+            open_path,
+            helper_status,
+            install_helper
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
