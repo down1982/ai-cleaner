@@ -53,6 +53,8 @@ const els = {
   customPaths: document.getElementById('custom-paths'),
   osButtons: [...document.querySelectorAll('[data-os]')],
   modeButtons: [...document.querySelectorAll('[data-mode]')],
+  togglesRow: document.getElementById('toggles-row'),
+  toggleLabels: [...document.querySelectorAll('.toggle-item[data-modes]')],
   optArchiveOwn: document.getElementById('opt-archive-own'),
   optExportDownloads: document.getElementById('opt-export-downloads'),
   optSurgicalPatch: document.getElementById('opt-surgical-patch'),
@@ -63,6 +65,7 @@ const els = {
   btnToggleExpand: document.getElementById('btn-toggle-expand'),
   promptMeta: document.getElementById('prompt-meta'),
   promptPreview: document.getElementById('prompt-preview'),
+  onelinerCard: document.getElementById('oneliner-card'),
   cardOneliner: document.getElementById('card-oneliner'),
   btnCopyOneliner: document.getElementById('btn-copy-oneliner'),
   dossierHeading: document.getElementById('dossier-heading'),
@@ -73,6 +76,7 @@ const els = {
   cardInjected: document.getElementById('card-injected'),
   cardData: document.getElementById('card-data'),
   cardProtected: document.getElementById('card-protected'),
+  verifyCard: document.getElementById('verify-card'),
   cardVerify: document.getElementById('card-verify'),
   btnCopyVerify: document.getElementById('btn-copy-verify'),
   footerPromptUrl: document.getElementById('footer-prompt-url'),
@@ -605,6 +609,28 @@ function renderDossierCards(app) {
   els.cardVerify.textContent = verifyCmds;
 }
 
+const MODE_CTA_LABELS = {
+  full: '一键复制完整卸载提示词',
+  audit: '一键复制只读体检提示词',
+  backup: '一键复制会话导出提示词',
+  restore: '一键复制安全恢复提示词',
+};
+
+function renderModeControls() {
+  let visibleToggles = 0;
+  for (const label of els.toggleLabels) {
+    const allowed = (label.dataset.modes || '').split(/\s+/).includes(state.mode);
+    label.hidden = !allowed;
+    if (allowed) visibleToggles += 1;
+  }
+  els.togglesRow.hidden = visibleToggles === 0;
+  els.btnCopyPrompt.textContent = MODE_CTA_LABELS[state.mode] || MODE_CTA_LABELS.full;
+
+  const showAuditTools = state.mode === 'full' || state.mode === 'audit';
+  els.onelinerCard.hidden = !showAuditTools;
+  els.verifyCard.hidden = !showAuditTools;
+}
+
 function renderStudio() {
   const app = buildActiveApp();
   if (!app) return;
@@ -623,6 +649,7 @@ function renderStudio() {
   els.osButtons.forEach((b) => b.classList.toggle('active', b.dataset.os === state.os));
   els.modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
   els.skillInstallCmd.textContent = skillInstallCommand();
+  renderModeControls();
 
   const prompt = generatePrompt(app);
   els.promptPreview.textContent = prompt;

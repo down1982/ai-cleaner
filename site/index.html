@@ -28,7 +28,6 @@
         <nav class="top-links" aria-label="快捷入口">
           <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
           <a href="./skill/SKILL.md" target="_blank" rel="noopener">Agent Skill</a>
-          <a href="./llms.txt" target="_blank" rel="noopener">llms.txt</a>
           <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener">投稿新档案</a>
           <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
           <a class="nav-cta" href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">下载桌面端</a>
@@ -150,20 +149,20 @@
           </div>
         </div>
 
-        <div class="toggles-row">
-          <label class="toggle-item">
+        <div id="toggles-row" class="toggles-row">
+          <label class="toggle-item" data-modes="full backup">
             <input type="checkbox" id="opt-archive-own" checked>
             <span>删除前统一归档至 AI Cleaner 自有目录（含 manifest &amp; SHA-256）</span>
           </label>
-          <label class="toggle-item">
+          <label class="toggle-item" data-modes="full backup">
             <input type="checkbox" id="opt-export-downloads" checked>
             <span>额外导出纯本地会话压缩包到下载目录</span>
           </label>
-          <label class="toggle-item">
+          <label class="toggle-item" data-modes="full">
             <input type="checkbox" id="opt-surgical-patch" checked>
             <span>外科手术式清理跨 Agent 注入（保留合法 JSON/TOML）</span>
           </label>
-          <label class="toggle-item">
+          <label class="toggle-item" data-modes="full">
             <input type="checkbox" id="opt-protect-git" checked>
             <span>严格保护 Git 工作区、凭据与多工具共享目录</span>
           </label>
@@ -193,7 +192,7 @@
         <pre id="prompt-preview" class="prompt-preview" tabindex="0"></pre>
       </div>
 
-      <article class="verify-card audit-card" aria-label="无需 AI Agent · 复制一行本机只读体检命令">
+      <article id="oneliner-card" class="verify-card audit-card" aria-label="无需 AI Agent · 复制一行本机只读体检命令">
         <div class="verify-head">
           <div>
             <h4>无需 AI Agent · 一行本机只读体检命令</h4>
@@ -242,7 +241,7 @@
           </article>
         </div>
 
-        <article class="verify-card">
+        <article id="verify-card" class="verify-card">
           <div class="verify-head">
             <h4>卸载后零残留取证核验命令</h4>
             <button type="button" id="btn-copy-verify" class="mini-btn">复制核验命令</button>
