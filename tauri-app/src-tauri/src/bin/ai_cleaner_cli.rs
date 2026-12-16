@@ -19,7 +19,9 @@ fn usage() {
          \tai-cleaner-cli clean-leftovers <profile> --confirm\n\
          \tai-cleaner-cli export-sessions <app-query> --out <zip-path> [--stop-first]\n\
          \tai-cleaner-cli uninstall-and-clean <app-query> --confirm\n\
-         \tai-cleaner-cli verify <zip-path>"
+         \tai-cleaner-cli list-backups\n\
+         \tai-cleaner-cli verify <zip-path>\n\
+         \tai-cleaner-cli restore <zip-path> [--out <dir>] [--only <filter>] [--in-place --confirm]"
     );
 }
 
@@ -347,6 +349,59 @@ fn cmd_verify(zip_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_list_backups() -> Result<(), String> {
+    let cfg = config::load();
+    let dir = PathBuf::from(&cfg.backup_dir);
+    let history = clean::history::list(&dir).map_err(|e| format!("读取归档目录失败：{e}"))?;
+    println!("AI Cleaner 自有归档目录: {} (共 {} 份)", history.directory.display(), history.total);
+    for rec in &history.records {
+        if let Some(problem) = &rec.problem {
+            println!("  [异常] {} -> {}", rec.name, problem);
+        } else {
+            println!(
+                "  {} | 应用: {} | 时间: {} | {} 文件 | ZIP {} B | 还原 {} B",
+                rec.name, rec.app, rec.created, rec.files, rec.size, rec.expanded_bytes
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_restore(
+    zip_path: &Path,
+    out_dir: Option<&Path>,
+    only_filter: Option<&str>,
+    in_place: bool,
+    confirm: bool,
+) -> Result<(), String> {
+    if in_place && !confirm {
+        return Err("原位覆盖恢复 (--in-place) 必须同时传入 --confirm 参数。".into());
+    }
+    let default_out = config::app_dir().join("Restored");
+    let dest = (!in_place).then(|| out_dir.unwrap_or(&default_out));
+    let report = clean::history::restore_standalone_zip(zip_path, dest, only_filter, in_place)
+        .map_err(|e| format!("恢复失败：{e}"))?;
+    println!("归档恢复成功:");
+    println!("  归档文件: {}", report.zip_path);
+    println!("  应用标识: {} (schema {})", report.app, report.schema);
+    println!(
+        "  已逐文件校验 SHA-256: {} 个 | 本次恢复: {} 个 ({} bytes)",
+        report.verified_files, report.restored_files, report.restored_bytes
+    );
+    if let Some(dir) = &report.target_dir {
+        println!("  安全输出目录: {dir}");
+    } else if report.in_place {
+        println!("  恢复方式: 已按 manifest originalPath 原位写回");
+    }
+    if !report.backups_created.is_empty() {
+        println!("  原位覆盖前自动防误删备份 ({} 份):", report.backups_created.len());
+        for b in &report.backups_created {
+            println!("    - {b}");
+        }
+    }
+    Ok(())
+}
+
 fn cmd_helper_status() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -442,7 +497,39 @@ fn run() -> Result<(), String> {
             let confirm = args[2..].iter().any(|a| a == "--confirm");
             cmd_uninstall_and_clean(&args[1], confirm)
         }
+        "list-backups" if args.len() == 1 => cmd_list_backups(),
         "verify" if args.len() == 2 => cmd_verify(Path::new(&args[1])),
+        "restore" => {
+            if args.len() < 2 {
+                usage();
+                return Err("缺少归档 ZIP 路径。".into());
+            }
+            let zip_path = PathBuf::from(&args[1]);
+            let mut out_dir: Option<PathBuf> = None;
+            let mut only_filter: Option<String> = None;
+            let mut in_place = false;
+            let mut confirm = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--out" => {
+                        i += 1;
+                        let p = args.get(i).ok_or("--out 需要目录路径参数。")?;
+                        out_dir = Some(PathBuf::from(p));
+                    }
+                    "--only" => {
+                        i += 1;
+                        let f = args.get(i).ok_or("--only 需要过滤关键词。")?;
+                        only_filter = Some(f.clone());
+                    }
+                    "--in-place" => in_place = true,
+                    "--confirm" => confirm = true,
+                    other => return Err(format!("未知参数：{other}")),
+                }
+                i += 1;
+            }
+            cmd_restore(&zip_path, out_dir.as_deref(), only_filter.as_deref(), in_place, confirm)
+        }
         _ => {
             usage();
             Err("命令参数无效。".into())

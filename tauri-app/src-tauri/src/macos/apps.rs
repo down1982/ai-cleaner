@@ -101,11 +101,26 @@ pub fn data_profile_for(bundle_id: &str, name: &str) -> Option<&'static str> {
     if bid == "com.stablyai.orca" || lower_name == "orca" {
         return Some("orca");
     }
-    if bid.contains("openai.codex") || bid.contains("openai.chat") {
+    if bid.contains("openai.codex") || lower_name == "codex" {
         return Some("codex");
     }
-    if bid.contains("anthropic.claude") {
+    if bid.contains("anthropic.claude") || lower_name == "claude" {
         return Some("claude");
+    }
+    if bid == "com.todesktop.230313mzl4w4u92" || lower_name == "cursor" {
+        return Some("cursor");
+    }
+    if bid.contains("exafunction.windsurf") || lower_name == "windsurf" {
+        return Some("windsurf");
+    }
+    if bid == "bot.molt.mac" || bid == "ai.openclaw.mac" || lower_name == "openclaw" {
+        return Some("openclaw");
+    }
+    if bid.contains("opencode") || lower_name == "opencode" {
+        return Some("opencode");
+    }
+    if bid.contains("google.antigravity") || lower_name == "antigravity" {
+        return Some("antigravity");
     }
     None
 }

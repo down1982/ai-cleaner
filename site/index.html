@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Cleaner · 最新应用生态档案与一键安全卸载提示词</title>
-  <meta name="description" content="无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、跨 Agent 注入识别规则，并一键复制安全卸载提示词交给本机 AI Agent 执行。">
+  <meta name="description" content="无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、跨 Agent 注入识别规则，并一键复制安全卸载与恢复回滚提示词交给本机 AI Agent 执行。">
   <link rel="icon" type="image/svg+xml" href="./assets/clasp.svg">
   <link rel="alternate icon" type="image/png" href="./assets/icon.png">
   <link rel="stylesheet" href="./styles.css">
@@ -16,19 +16,20 @@
         <img src="./assets/icon.png" alt="AI Cleaner" width="28" height="28">
         <div>
           <span class="brand-name">AI Cleaner</span>
-          <span class="brand-sub">生态档案与提示词工作台</span>
+          <span class="brand-sub">生态档案、提示词与安全恢复工作台</span>
         </div>
       </a>
 
       <div class="topbar-right">
-        <span id="sync-status" class="sync-pill loading" title="实时同步 ai-cleaner-rules 签名规则库">
+        <span id="sync-status" class="sync-pill loading" title="实时同步 ai-cleaner-rules v2 统一档案与 v1 签名规则库">
           <span class="dot" aria-hidden="true"></span>
           <span id="sync-status-text">云端规则同步中…</span>
         </span>
         <nav class="top-links" aria-label="快捷入口">
           <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
-          <a href="./prompts/universal.md" target="_blank" rel="noopener">通用提示词</a>
+          <a href="./skill/SKILL.md" target="_blank" rel="noopener">Agent Skill</a>
           <a href="./llms.txt" target="_blank" rel="noopener">llms.txt</a>
+          <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener">投稿新档案</a>
           <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
           <a class="nav-cta" href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">下载桌面端</a>
         </nav>
@@ -39,14 +40,28 @@
   <section class="hero">
     <div class="hero-inner">
       <div class="hero-copy">
-        <h1>无需下载客户端，一键获取 AI 应用最新档案与安全卸载提示词</h1>
-        <p>覆盖会话目录、后台守护进程、跨 Agent 注入 Hooks / Skills 与防误删红线——直接复制提示词给 <strong>Codex / Claude Code / Antigravity / Cursor</strong>，先归档校验再抽丝剥茧卸载本地应用。</p>
+        <h1>无需下载客户端，一键获取 AI 应用最新档案、安全卸载与归档回滚提示词</h1>
+        <p>覆盖会话目录、后台守护进程、跨 Agent 注入 Hooks / Skills 与防误删红线——直接复制提示词给 <strong>Codex / Claude Code / Antigravity / Cursor</strong>，先归档校验再抽丝剥茧卸载或安全恢复。</p>
       </div>
       <ol class="hero-steps" aria-label="使用步骤">
         <li><span class="step-no">1</span>选择目标应用或自定义</li>
         <li><span class="step-no">2</span>设定系统、模式与安全开关</li>
-        <li><span class="step-no">3</span>复制提示词给本机 AI Agent</li>
+        <li><span class="step-no">3</span>复制给 Agent 或跑单行体检</li>
       </ol>
+    </div>
+  </section>
+
+  <section class="skill-strip" aria-label="安装官方 Agent Skill">
+    <div class="skill-strip-inner">
+      <div class="skill-strip-copy">
+        <span class="skill-pill">官方 Agent Skill</span>
+        <span>安装后无需打开网页，在 Codex / Claude Code / Antigravity 直接说「用 ai-cleaner 卸载 XX」或「恢复 XX 归档」即可自动拉取最新档案。</span>
+      </div>
+      <div class="skill-strip-cmd">
+        <code id="skill-install-cmd">mkdir -p ~/.agents/skills/ai-cleaner && curl -fsSL https://down1982.github.io/ai-cleaner/skill/SKILL.md -o ~/.agents/skills/ai-cleaner/SKILL.md</code>
+        <button type="button" id="btn-copy-skill" class="mini-btn">复制安装命令</button>
+        <a class="mini-link" href="./skill/SKILL.md" target="_blank" rel="noopener">查看 SKILL.md ↗</a>
+      </div>
     </div>
   </section>
 
@@ -130,6 +145,7 @@
               <button type="button" class="seg-btn active" data-mode="full">完整抽丝剥茧卸载</button>
               <button type="button" class="seg-btn" data-mode="audit">仅只读体检扫描</button>
               <button type="button" class="seg-btn" data-mode="backup">仅导出本地会话</button>
+              <button type="button" class="seg-btn" data-mode="restore">从归档安全恢复</button>
             </div>
           </div>
         </div>
@@ -176,6 +192,17 @@
         </div>
         <pre id="prompt-preview" class="prompt-preview" tabindex="0"></pre>
       </div>
+
+      <article class="verify-card audit-card" aria-label="无需 AI Agent · 复制一行本机只读体检命令">
+        <div class="verify-head">
+          <div>
+            <h4>无需 AI Agent · 一行本机只读体检命令</h4>
+            <span class="note">纯只读命令：不修改、不删除任何文件，直接查看进程、自启项、目录体积与跨 Agent 注入</span>
+          </div>
+          <button type="button" id="btn-copy-oneliner" class="mini-btn">复制一行体检命令</button>
+        </div>
+        <pre id="card-oneliner" class="verify-code"></pre>
+      </article>
 
       <section class="dossier-section" aria-label="结构化生态档案">
         <div class="section-head">
@@ -231,9 +258,10 @@
       <div class="footer-col">
         <strong>AI Agent 直读端点（无需浏览网页即可拉取）</strong>
         <div class="endpoint-chips">
+          <code>https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json</code>
           <code>https://down1982.github.io/ai-cleaner/data/dossiers.json</code>
+          <code>https://down1982.github.io/ai-cleaner/skill/SKILL.md</code>
           <code id="footer-prompt-url">https://down1982.github.io/ai-cleaner/prompts/orca.md</code>
-          <code>https://down1982.github.io/ai-cleaner/prompts/universal.md</code>
           <code>https://down1982.github.io/ai-cleaner/llms.txt</code>
         </div>
       </div>

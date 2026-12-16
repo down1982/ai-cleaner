@@ -1,11 +1,14 @@
 # AI Cleaner
 
-> 无需下载桌面端，即可获取 AI 应用生态档案、最新识别规则与可直接交给 Coding Agent 执行的安全卸载提示词。
+> 无需下载桌面端，即可获取 AI 应用生态档案、最新识别规则、可一键安装的 Agent Skill，以及安全卸载与归档回滚提示词。
 
 - 主页（可视化工作台与提示词生成器）: https://down1982.github.io/ai-cleaner/
-- 完整应用生态档案 JSON: https://down1982.github.io/ai-cleaner/data/dossiers.json
+- 官方 Agent Skill (SKILL.md): https://down1982.github.io/ai-cleaner/skill/SKILL.md
+- 统一跨平台生态档案 v2 JSON (ai-cleaner-rules): https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json
+- 统一跨平台生态档案 v2 清单: https://down1982.github.io/ai-cleaner-rules/v2/dossiers/manifest.json
+- Pages 本地镜像档案 JSON: https://down1982.github.io/ai-cleaner/data/dossiers.json
 - 通用任意应用安全卸载提示词: https://down1982.github.io/ai-cleaner/prompts/universal.md
-- 云端签名规则清单 (ai-cleaner-rules): https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json
+- Windows 签名规则清单 v1 (ai-cleaner-rules): https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json
 - GitHub 仓库: https://github.com/down1982/ai-cleaner
 
 ## 已收录应用档案与直链提示词

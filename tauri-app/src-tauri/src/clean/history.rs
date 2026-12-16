@@ -33,15 +33,15 @@ struct Entry {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
-    name: String,
+    pub name: String,
     token: String,
-    app: String,
-    created: String,
-    size: u64,
-    files: usize,
-    groups: Vec<String>,
-    expanded_bytes: u64,
-    problem: Option<String>,
+    pub app: String,
+    pub created: String,
+    pub size: u64,
+    pub files: usize,
+    pub groups: Vec<String>,
+    pub expanded_bytes: u64,
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +59,21 @@ pub struct Verified {
     pub bytes: u64,
     pub source_root: String,
     pub recovered_dir: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreReport {
+    pub zip_path: String,
+    pub app: String,
+    pub schema: u32,
+    pub verified_files: usize,
+    pub restored_files: usize,
+    pub restored_bytes: u64,
+    pub target_dir: Option<String>,
+    pub in_place: bool,
+    pub backups_created: Vec<String>,
+    pub skipped_files: Vec<String>,
 }
 
 fn record_name(name: &str) -> bool {
@@ -529,6 +544,294 @@ pub fn inspect_with_progress(
     })
 }
 
+fn ensure_safe_ancestors(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(invalid("路径必须为明确的本地绝对路径。"));
+    }
+    #[cfg(windows)]
+    if path.as_os_str().to_string_lossy().starts_with(r"\\") {
+        return Err(invalid("路径必须位于本地驱动器。"));
+    }
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(m) => {
+                #[cfg(windows)]
+                if m.file_attributes() & REPARSE != 0 {
+                    return Err(invalid(format!(
+                        "路径含符号链接或重解析点：{}",
+                        ancestor.display()
+                    )));
+                }
+                #[cfg(not(windows))]
+                if m.file_type().is_symlink() {
+                    return Err(invalid(format!(
+                        "路径含符号链接：{}",
+                        ancestor.display()
+                    )));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn entry_matches_filter(item: &Entry, filter_lower: Option<&str>) -> bool {
+    let Some(needle) = filter_lower else {
+        return true;
+    };
+    item.entry.to_ascii_lowercase().contains(needle)
+        || item
+            .original_path
+            .as_deref()
+            .is_some_and(|p| p.to_ascii_lowercase().contains(needle))
+}
+
+fn extract_matched_copy(
+    dir: &Path,
+    archive: &mut ZipArchive<File>,
+    items: &[&Entry],
+    profile_label: &str,
+    schema: u32,
+    total: u64,
+    progress: &mut Transfer<'_>,
+) -> io::Result<String> {
+    let (_guard, _) = guard_directory(dir)?;
+    ensure_free_space(dir, total)?;
+    progress.phase("restore", total)?;
+    let folder = format!(
+        "恢复-{}-{}-{}",
+        crate::util::sanitize_file_stem(profile_label),
+        chrono::Local::now().format("%Y%m%d-%H%M%S%.3f"),
+        std::process::id()
+    );
+    let target = dir.join(&folder);
+    let stage = dir.join(format!(".{folder}.partial"));
+    fs::create_dir(&stage)?;
+    let mut created = Vec::new();
+    let mut directories = BTreeSet::new();
+    let result = (|| {
+        for item in items {
+            let relative = if schema == 2 {
+                relative_entry_v2(&item.entry)?
+            } else {
+                relative_entry(&item.entry, profile_label)?
+            };
+            let mut output = stage.clone();
+            for part in relative.split('/') {
+                output.push(part);
+            }
+            let parent = output
+                .parent()
+                .ok_or_else(|| invalid("无法确定恢复目录。"))?;
+            let mut tree = stage.clone();
+            for component in parent
+                .strip_prefix(&stage)
+                .map_err(|_| invalid("文件越过恢复目录。"))?
+            {
+                tree.push(component);
+                if !directories.contains(&tree) {
+                    fs::create_dir(&tree)?;
+                    directories.insert(tree.clone());
+                }
+                check_path(&tree)?;
+            }
+            let mut file = open_create_new_pinned(&output)?;
+            created.push(output);
+            check_contents(archive, item, &mut file, progress)?;
+            file.sync_all()?;
+        }
+        check_path(&stage)?;
+        progress.commit()?;
+        publish(&stage, &target)?;
+        Ok(target.to_string_lossy().into_owned())
+    })();
+    if result.is_err() {
+        for path in created {
+            if check_path(&path).is_ok() {
+                let _ = fs::remove_file(path);
+            }
+        }
+        for path in directories.into_iter().rev() {
+            if check_path(&path).is_ok() {
+                let _ = fs::remove_dir(path);
+            }
+        }
+        let _ = fs::remove_dir(&stage);
+    }
+    result
+}
+
+fn next_pre_restore_backup_path(orig_path: &Path) -> io::Result<PathBuf> {
+    let parent = orig_path
+        .parent()
+        .ok_or_else(|| invalid("无法定位原文件父目录。"))?;
+    let name = orig_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| invalid("原文件名无效。"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    for idx in 0..1000u32 {
+        let candidate = if idx == 0 {
+            parent.join(format!("{name}.pre-restore.{stamp}"))
+        } else {
+            parent.join(format!("{name}.pre-restore.{stamp}.{idx}"))
+        };
+        if !candidate.try_exists()? {
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("无法生成原位恢复前的防覆盖备份文件名。"))
+}
+
+pub fn restore_standalone_zip(
+    zip_path: &Path,
+    dest_dir: Option<&Path>,
+    filter_substr: Option<&str>,
+    in_place: bool,
+) -> io::Result<RestoreReport> {
+    check_path(zip_path)?;
+    let file = open_file(zip_path, SHARE_READ, false)?;
+    let mut archive = ZipArchive::new(file).map_err(archive_error)?;
+    let manifest = read_manifest(&mut archive)?;
+    let schema = manifest.schema.unwrap_or(1);
+    let hint = if schema == 2 {
+        None
+    } else {
+        Some(profile(&manifest)?)
+    };
+    let total_bytes = validate_entries(&mut archive, &manifest, hint)?;
+
+    // Fail-closed: verify every archived file's SHA-256 before writing anything to disk.
+    let control = crate::transfer::Control::default();
+    let mut verify_progress = control.begin(1, |_| {});
+    verify_progress.phase("verify", total_bytes)?;
+    for item in &manifest.files {
+        check_contents(&mut archive, item, &mut io::sink(), &mut verify_progress)?;
+    }
+    verify_progress.commit()?;
+
+    let filter_lower = filter_substr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let mut matched = Vec::new();
+    let mut skipped_files = Vec::new();
+    let mut matched_bytes = 0u64;
+    for item in &manifest.files {
+        if entry_matches_filter(item, filter_lower.as_deref()) {
+            matched_bytes = matched_bytes
+                .checked_add(item.size)
+                .ok_or_else(|| invalid("恢复总大小超出范围。"))?;
+            matched.push(item);
+        } else {
+            skipped_files.push(item.entry.clone());
+        }
+    }
+    if matched.is_empty() {
+        return Err(invalid("归档中没有匹配过滤条件的条目。"));
+    }
+
+    let profile_label = manifest
+        .profile
+        .clone()
+        .unwrap_or_else(|| manifest.app.clone());
+    let mut backups_created = Vec::new();
+    let target_dir;
+
+    if in_place {
+        if schema != 2 {
+            return Err(invalid("仅支持从 schema 2 归档执行 --in-place 原位恢复。"));
+        }
+        let mut restore_progress = control.begin(2, |_| {});
+        restore_progress.phase("restore", matched_bytes)?;
+        for item in &matched {
+            let orig_str = item
+                .original_path
+                .as_deref()
+                .ok_or_else(|| invalid(format!("归档条目 {} 缺少 originalPath。", item.entry)))?;
+            let orig_path = Path::new(orig_str);
+            ensure_safe_ancestors(orig_path)?;
+            let parent = orig_path
+                .parent()
+                .ok_or_else(|| invalid("原路径缺少父目录。"))?;
+            fs::create_dir_all(parent)?;
+            check_path(parent)?;
+
+            if let Ok(meta) = fs::symlink_metadata(orig_path) {
+                #[cfg(windows)]
+                let is_link = meta.file_attributes() & REPARSE != 0;
+                #[cfg(not(windows))]
+                let is_link = meta.file_type().is_symlink();
+                if is_link || meta.is_dir() {
+                    return Err(invalid(format!(
+                        "原位恢复目标已存在且为符号链接或目录：{}",
+                        orig_path.display()
+                    )));
+                }
+                let backup_copy = next_pre_restore_backup_path(orig_path)?;
+                fs::rename(orig_path, &backup_copy)?;
+                backups_created.push(backup_copy.to_string_lossy().into_owned());
+            }
+
+            let file_name = orig_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| invalid("原文件名无效。"))?;
+            let temp_path = parent.join(format!(".{file_name}.ai-cleaner-restore.{}", std::process::id()));
+            if temp_path.try_exists()? {
+                let _ = fs::remove_file(&temp_path);
+            }
+            let write_res = (|| -> io::Result<()> {
+                let mut out_file = open_create_new_pinned(&temp_path)?;
+                check_contents(&mut archive, item, &mut out_file, &mut restore_progress)?;
+                out_file.sync_all()?;
+                Ok(())
+            })();
+            if let Err(err) = write_res {
+                let _ = fs::remove_file(&temp_path);
+                return Err(err);
+            }
+            if let Err(err) = publish(&temp_path, orig_path) {
+                let _ = fs::remove_file(&temp_path);
+                return Err(err);
+            }
+        }
+        restore_progress.commit()?;
+        target_dir = None;
+    } else {
+        let dest = dest_dir.ok_or_else(|| invalid("未指定恢复输出目录。"))?;
+        ensure_safe_ancestors(dest)?;
+        fs::create_dir_all(dest)?;
+        validate_destination(dest)?;
+        let mut restore_progress = control.begin(2, |_| {});
+        let restored_path = extract_matched_copy(
+            dest,
+            &mut archive,
+            &matched,
+            &profile_label,
+            schema,
+            matched_bytes,
+            &mut restore_progress,
+        )?;
+        target_dir = Some(restored_path);
+    }
+
+    Ok(RestoreReport {
+        zip_path: zip_path.to_string_lossy().into_owned(),
+        app: manifest.app,
+        schema,
+        verified_files: manifest.files.len(),
+        restored_files: matched.len(),
+        restored_bytes: matched_bytes,
+        target_dir,
+        in_place,
+        backups_created,
+        skipped_files,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,5 +1233,106 @@ mod tests {
         assert!(restored_dir
             .join("injected/config-backups/codex/hooks.json")
             .is_file());
+    }
+
+    fn build_sample_v2_archive(fixture: &Fixture) -> (PathBuf, PathBuf, PathBuf) {
+        let root = fixture.path.join("sample-app");
+        let hooks = fixture.path.join("codex").join("hooks.json");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+        let db = root.join("session.db");
+        fs::write(&db, b"session-db-v2").unwrap();
+        fs::write(&hooks, br#"{"hooks":{"orca":true}}"#).unwrap();
+
+        let mut item1 = row(&db, "item-0", true);
+        item1.kind = "file".into();
+        item1.owner = "会话库".into();
+        item1.category = Some("session".into());
+        item1.archive_bucket = Some("sessions/app".into());
+
+        let mut item2 = row(&hooks, "item-1", true);
+        item2.kind = "file".into();
+        item2.owner = "Hooks".into();
+        item2.category = Some("injected_hook".into());
+        item2.archive_bucket = Some("injected/codex".into());
+
+        let backups_dir = fixture.path.join("backups");
+        let mut items = vec![item1, item2];
+        let plan = Plan::capture_multi(88, "app|test", "TestApp", "testapp", backups_dir, &mut items).unwrap();
+        let info = save_only(&plan).unwrap();
+        (PathBuf::from(info.zip_path), db, hooks)
+    }
+
+    #[test]
+    fn restore_standalone_zip_extracts_verified_v2_archive() {
+        let fixture = Fixture::new();
+        let (zip_path, _, _) = build_sample_v2_archive(&fixture);
+        let out_dir = fixture.path.join("restored");
+        let report = restore_standalone_zip(&zip_path, Some(&out_dir), None, false).unwrap();
+        assert_eq!(report.schema, 2);
+        assert_eq!(report.verified_files, 2);
+        assert_eq!(report.restored_files, 2);
+        assert!(!report.in_place);
+        let target = PathBuf::from(report.target_dir.unwrap());
+        assert_eq!(fs::read(target.join("sessions/app/session.db")).unwrap(), b"session-db-v2");
+        assert_eq!(
+            fs::read(target.join("injected/codex/hooks.json")).unwrap(),
+            br#"{"hooks":{"orca":true}}"#
+        );
+    }
+
+    #[test]
+    fn restore_standalone_zip_filters_by_substring() {
+        let fixture = Fixture::new();
+        let (zip_path, _, _) = build_sample_v2_archive(&fixture);
+        let out_dir = fixture.path.join("restored-only");
+        let report = restore_standalone_zip(&zip_path, Some(&out_dir), Some("hooks.json"), false).unwrap();
+        assert_eq!(report.verified_files, 2);
+        assert_eq!(report.restored_files, 1);
+        assert_eq!(report.skipped_files.len(), 1);
+        let target = PathBuf::from(report.target_dir.unwrap());
+        assert!(target.join("injected/codex/hooks.json").is_file());
+        assert!(!target.join("sessions/app/session.db").exists());
+    }
+
+    #[test]
+    fn restore_standalone_zip_in_place_backs_up_existing_file() {
+        let fixture = Fixture::new();
+        let (zip_path, db_path, hooks_path) = build_sample_v2_archive(&fixture);
+        fs::remove_file(&db_path).unwrap();
+        fs::write(&hooks_path, br#"{"hooks":{}}"#).unwrap();
+
+        let report = restore_standalone_zip(&zip_path, None, None, true).unwrap();
+        assert!(report.in_place);
+        assert_eq!(report.restored_files, 2);
+        assert_eq!(report.backups_created.len(), 1);
+        assert_eq!(fs::read(&db_path).unwrap(), b"session-db-v2");
+        assert_eq!(fs::read(&hooks_path).unwrap(), br#"{"hooks":{"orca":true}}"#);
+        let backup_file = PathBuf::from(&report.backups_created[0]);
+        assert_eq!(fs::read(backup_file).unwrap(), br#"{"hooks":{}}"#);
+    }
+
+    #[test]
+    fn restore_standalone_zip_rejects_tampered_sha256_without_writing() {
+        let fixture = Fixture::new();
+        let zip_path = fixture.path.join("tampered.zip");
+        let mut zip = ZipWriter::new(File::create(&zip_path).unwrap());
+        let opts = SimpleFileOptions::default();
+        zip.start_file("files/a.txt", opts).unwrap();
+        zip.write_all(b"tampered").unwrap();
+        zip.start_file("manifest.json", opts).unwrap();
+        let manifest = json!({
+            "schema": 2,
+            "app": "Orca",
+            "profile": "orca",
+            "created": "2026-12-16T10:00:00+08:00",
+            "files": [{"entry": "files/a.txt", "size": 8, "sha256": "0".repeat(64), "originalPath": fixture.path.join("out.txt")}]
+        });
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        zip.finish().unwrap();
+
+        let out_dir = fixture.path.join("out");
+        assert!(restore_standalone_zip(&zip_path, Some(&out_dir), None, false).is_err());
+        assert!(!out_dir.exists());
     }
 }

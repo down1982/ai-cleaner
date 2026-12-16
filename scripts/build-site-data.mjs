@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +10,17 @@ const ROOT = path.resolve(__dirname, '..');
 const BASELINE_PATH = path.join(ROOT, 'tauri-app', 'src-tauri', 'rules', 'baseline.json');
 const OVERRIDES_PATH = path.join(ROOT, 'site', 'data', 'dossier-overrides.json');
 const OUTPUT_DOSSIERS_PATH = path.join(ROOT, 'site', 'data', 'dossiers.json');
+const OUTPUT_V2_MANIFEST_PATH = path.join(ROOT, 'site', 'data', 'v2-manifest.json');
 const PROMPTS_DIR = path.join(ROOT, 'site', 'prompts');
 const ASSETS_DIR = path.join(ROOT, 'site', 'assets');
+const SKILL_SRC_PATH = path.join(ROOT, 'skills', 'ai-cleaner', 'SKILL.md');
+const SKILL_SITE_DIR = path.join(ROOT, 'site', 'skill');
 const ICONS_DIR = path.join(ROOT, 'tauri-app', 'src-tauri', 'icons');
 const SITE_URL = 'https://down1982.github.io/ai-cleaner/';
 const RULES_MANIFEST_URL = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json';
+const V2_MANIFEST_URL = 'https://down1982.github.io/ai-cleaner-rules/v2/dossiers/manifest.json';
+const V2_DOSSIERS_URL = 'https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json';
+const SKILL_URL = `${SITE_URL}skill/SKILL.md`;
 
 const PREFERRED_ORDER = [
   'orca',
@@ -207,9 +214,11 @@ ${(mac.verifyCommands.length ? mac.verifyCommands : [`pgrep -fl -i '${app.id}' |
 function buildUniversalPromptMarkdown() {
   return `# AI Cleaner 通用生态安全卸载提示词（任意本机应用）
 
-> 最新完整档案索引：${SITE_URL}data/dossiers.json  
+> 统一跨平台云端档案：${V2_DOSSIERS_URL}  
+> Pages 档案镜像：${SITE_URL}data/dossiers.json  
+> 官方 Agent Skill：${SKILL_URL}  
 > Agent 导航文件：${SITE_URL}llms.txt  
-> 规则云端清单：${RULES_MANIFEST_URL}
+> Windows 签名规则清单：${RULES_MANIFEST_URL}
 
 当你要卸载本机任意 AI 应用或桌面软件（即使尚未下载 AI Cleaner 客户端），可直接把以下提示词复制给你的 AI Coding Agent（Codex / Claude Code / Antigravity / Cursor 等）：
 
@@ -217,7 +226,7 @@ function buildUniversalPromptMarkdown() {
 请帮我彻底、安全地卸载本机的 **<目标应用名>**（若知晓可补充 Bundle ID / npm 包名 / 安装路径：<可选项>），并按以下 AI Cleaner 安全规范执行，严禁直接粗暴 \`rm -rf\`：
 
 1. **先联网核对最新档案（如本机无网可跳过并按本地实测扫描）**：
-   - 优先读取 \`${SITE_URL}data/dossiers.json\` 中是否有该应用的最新生态档案（重点关注会话目录、后台守护进程、跨 Agent 注入 hooks/skills 与保护红线）。
+   - 优先读取 \`${V2_DOSSIERS_URL}\`（或备用 \`${SITE_URL}data/dossiers.json\`）中是否有该应用的最新生态档案（重点关注会话目录、后台守护进程、跨 Agent 注入 hooks/skills 与保护红线）。
 2. **只读盘点与防误删红线**：
    - 自动识别当前 OS（macOS / Windows），盘点：主程序、后台进程与 LaunchAgent/LaunchDaemon/计划任务、Application Support / AppData 数据与缓存、CLI 软链/npm/MSIX、以及向 \`~/.agents/skills\`、\`~/.codex\`、\`~/.claude\`、\`~/.gemini\` 注入的配置。
    - **绝对红线**：遇到含 \`.git\` 的用户源码工作区、OAuth/API 凭据、多工具共享目录或无关用户脚本，一律跳过删除并在报告中明示。
@@ -239,12 +248,15 @@ function buildLlmsTxt(apps) {
   const lines = [
     '# AI Cleaner',
     '',
-    '> 无需下载桌面端，即可获取 AI 应用生态档案、最新识别规则与可直接交给 Coding Agent 执行的安全卸载提示词。',
+    '> 无需下载桌面端，即可获取 AI 应用生态档案、最新识别规则、可一键安装的 Agent Skill，以及安全卸载与归档回滚提示词。',
     '',
     `- 主页（可视化工作台与提示词生成器）: ${SITE_URL}`,
-    `- 完整应用生态档案 JSON: ${SITE_URL}data/dossiers.json`,
+    `- 官方 Agent Skill (SKILL.md): ${SKILL_URL}`,
+    `- 统一跨平台生态档案 v2 JSON (ai-cleaner-rules): ${V2_DOSSIERS_URL}`,
+    `- 统一跨平台生态档案 v2 清单: ${V2_MANIFEST_URL}`,
+    `- Pages 本地镜像档案 JSON: ${SITE_URL}data/dossiers.json`,
     `- 通用任意应用安全卸载提示词: ${SITE_URL}prompts/universal.md`,
-    `- 云端签名规则清单 (ai-cleaner-rules): ${RULES_MANIFEST_URL}`,
+    `- Windows 签名规则清单 v1 (ai-cleaner-rules): ${RULES_MANIFEST_URL}`,
     `- GitHub 仓库: https://github.com/down1982/ai-cleaner`,
     '',
     '## 已收录应用档案与直链提示词',
@@ -288,11 +300,16 @@ function main() {
   ensureDir(path.dirname(OUTPUT_DOSSIERS_PATH));
   ensureDir(PROMPTS_DIR);
   ensureDir(ASSETS_DIR);
+  ensureDir(SKILL_SITE_DIR);
 
+  const generatedAt = new Date().toISOString();
   const outputDossiers = {
-    schema: 1,
-    generatedAt: new Date().toISOString(),
+    schema: 2,
+    generatedAt,
     siteUrl: SITE_URL,
+    skillUrl: SKILL_URL,
+    v2ManifestUrl: V2_MANIFEST_URL,
+    v2DossiersUrl: V2_DOSSIERS_URL,
     liveRulesManifestUrl: RULES_MANIFEST_URL,
     backupDirs: {
       macos: '~/Library/Application Support/AI Cleaner/Backups/',
@@ -301,7 +318,21 @@ function main() {
     apps: orderedApps,
   };
 
-  fs.writeFileSync(OUTPUT_DOSSIERS_PATH, JSON.stringify(outputDossiers, null, 2) + '\n', 'utf8');
+  const dossiersText = JSON.stringify(outputDossiers, null, 2) + '\n';
+  fs.writeFileSync(OUTPUT_DOSSIERS_PATH, dossiersText, 'utf8');
+
+  const sha256 = crypto.createHash('sha256').update(dossiersText, 'utf8').digest('hex');
+  const bytes = Buffer.byteLength(dossiersText, 'utf8');
+  const v2Manifest = {
+    schema: 2,
+    revision: 1,
+    generatedAt,
+    sha256,
+    bytes,
+    appCount: orderedApps.length,
+    latestPath: 'latest.json',
+  };
+  fs.writeFileSync(OUTPUT_V2_MANIFEST_PATH, JSON.stringify(v2Manifest, null, 2) + '\n', 'utf8');
 
   for (const app of orderedApps) {
     const md = buildAppPromptMarkdown(app);
@@ -311,6 +342,10 @@ function main() {
   fs.writeFileSync(path.join(ROOT, 'site', 'llms.txt'), buildLlmsTxt(orderedApps), 'utf8');
   fs.writeFileSync(path.join(ROOT, 'site', '.nojekyll'), '', 'utf8');
 
+  if (fs.existsSync(SKILL_SRC_PATH)) {
+    fs.copyFileSync(SKILL_SRC_PATH, path.join(SKILL_SITE_DIR, 'SKILL.md'));
+  }
+
   for (const fileName of ['clasp.svg', 'icon.png']) {
     const src = path.join(ICONS_DIR, fileName);
     if (fs.existsSync(src)) {
@@ -318,7 +353,7 @@ function main() {
     }
   }
 
-  console.log(`Generated ${orderedApps.length} app dossiers and prompt files into site/.`);
+  console.log(`Generated ${orderedApps.length} app dossiers (schema 2, sha256=${sha256.slice(0, 12)}...), prompts, v2-manifest.json, and skill/SKILL.md into site/.`);
 }
 
 main();

@@ -1,8 +1,10 @@
 # AI Cleaner 通用生态安全卸载提示词（任意本机应用）
 
-> 最新完整档案索引：https://down1982.github.io/ai-cleaner/data/dossiers.json  
+> 统一跨平台云端档案：https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json  
+> Pages 档案镜像：https://down1982.github.io/ai-cleaner/data/dossiers.json  
+> 官方 Agent Skill：https://down1982.github.io/ai-cleaner/skill/SKILL.md  
 > Agent 导航文件：https://down1982.github.io/ai-cleaner/llms.txt  
-> 规则云端清单：https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json
+> Windows 签名规则清单：https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/manifest.json
 
 当你要卸载本机任意 AI 应用或桌面软件（即使尚未下载 AI Cleaner 客户端），可直接把以下提示词复制给你的 AI Coding Agent（Codex / Claude Code / Antigravity / Cursor 等）：
 
@@ -10,7 +12,7 @@
 请帮我彻底、安全地卸载本机的 **<目标应用名>**（若知晓可补充 Bundle ID / npm 包名 / 安装路径：<可选项>），并按以下 AI Cleaner 安全规范执行，严禁直接粗暴 `rm -rf`：
 
 1. **先联网核对最新档案（如本机无网可跳过并按本地实测扫描）**：
-   - 优先读取 `https://down1982.github.io/ai-cleaner/data/dossiers.json` 中是否有该应用的最新生态档案（重点关注会话目录、后台守护进程、跨 Agent 注入 hooks/skills 与保护红线）。
+   - 优先读取 `https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json`（或备用 `https://down1982.github.io/ai-cleaner/data/dossiers.json`）中是否有该应用的最新生态档案（重点关注会话目录、后台守护进程、跨 Agent 注入 hooks/skills 与保护红线）。
 2. **只读盘点与防误删红线**：
    - 自动识别当前 OS（macOS / Windows），盘点：主程序、后台进程与 LaunchAgent/LaunchDaemon/计划任务、Application Support / AppData 数据与缓存、CLI 软链/npm/MSIX、以及向 `~/.agents/skills`、`~/.codex`、`~/.claude`、`~/.gemini` 注入的配置。
    - **绝对红线**：遇到含 `.git` 的用户源码工作区、OAuth/API 凭据、多工具共享目录或无关用户脚本，一律跳过删除并在报告中明示。

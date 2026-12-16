@@ -3,6 +3,9 @@
   "profiles": [
     {
       "id": "codex",
+      "bundleIds": [
+        "com.openai.codex"
+      ],
       "npm": [
         "@openai/codex",
         "@openai/codex-cli"
@@ -20,6 +23,9 @@
     },
     {
       "id": "claude",
+      "bundleIds": [
+        "com.anthropic.claudefordesktop"
+      ],
       "npm": [
         "@anthropic-ai/claude-code"
       ],
@@ -44,12 +50,19 @@
     },
     {
       "id": "openclaw",
+      "bundleIds": [
+        "bot.molt.mac",
+        "ai.openclaw.mac"
+      ],
       "npm": [
         "openclaw"
       ]
     },
     {
       "id": "cursor",
+      "bundleIds": [
+        "com.todesktop.230313mzl4w4u92"
+      ],
       "win32": [
         {
           "name": "Cursor",
@@ -60,6 +73,9 @@
     },
     {
       "id": "windsurf",
+      "bundleIds": [
+        "com.exafunction.windsurf"
+      ],
       "win32": [
         {
           "name": "Windsurf",
@@ -70,6 +86,9 @@
     },
     {
       "id": "chatgpt",
+      "bundleIds": [
+        "com.openai.chat"
+      ],
       "win32": [
         {
           "name": "ChatGPT",
@@ -80,6 +99,9 @@
     },
     {
       "id": "qoder",
+      "bundleIds": [
+        "com.qoder.app"
+      ],
       "win32": [
         {
           "name": "Qoder",
@@ -90,6 +112,9 @@
     },
     {
       "id": "antigravity",
+      "bundleIds": [
+        "com.google.antigravity"
+      ],
       "win32": [
         {
           "name": "Antigravity",
@@ -100,6 +125,10 @@
     },
     {
       "id": "trae-cn",
+      "bundleIds": [
+        "cn.trae.app",
+        "com.trae.app"
+      ],
       "win32": [
         {
           "name": "TRAE CN (User)",
@@ -110,6 +139,9 @@
     },
     {
       "id": "zcode",
+      "bundleIds": [
+        "com.zcode.app"
+      ],
       "win32": [
         {
           "name": "ZCode",
@@ -120,6 +152,9 @@
     },
     {
       "id": "workbuddy",
+      "bundleIds": [
+        "com.tencent.workbuddy"
+      ],
       "win32": [
         {
           "name": "WorkBuddy",
@@ -130,6 +165,9 @@
     },
     {
       "id": "workbuddy-ai",
+      "bundleIds": [
+        "com.tencent.workbuddy.ai"
+      ],
       "win32": [
         {
           "name": "WorkBuddy AI",
@@ -140,6 +178,10 @@
     },
     {
       "id": "doubao",
+      "bundleIds": [
+        "com.bot.pc.doubao",
+        "com.bytedance.doubao"
+      ],
       "win32": [
         {
           "name": "豆包",
@@ -181,6 +223,9 @@
     },
     {
       "id": "warp",
+      "bundleIds": [
+        "dev.warp.Warp-Stable"
+      ],
       "win32": [
         {
           "name": "Warp",
@@ -190,6 +235,10 @@
     },
     {
       "id": "cc-switch",
+      "bundleIds": [
+        "com.ccswitch.desktop",
+        "com.farion1231.cc-switch"
+      ],
       "win32": [
         {
           "name": "CC Switch",
@@ -199,6 +248,9 @@
     },
     {
       "id": "cockpit-tools",
+      "bundleIds": [
+        "com.jlcodes.cockpit-tools"
+      ],
       "win32": [
         {
           "name": "Cockpit Tools",
@@ -208,6 +260,9 @@
     },
     {
       "id": "magpie-ai",
+      "bundleIds": [
+        "com.yetone.magpie"
+      ],
       "win32": [
         {
           "name": "Magpie",
@@ -217,6 +272,9 @@
     },
     {
       "id": "token-monitor",
+      "bundleIds": [
+        "com.javis.token-monitor"
+      ],
       "win32": [
         {
           "name": "Token Monitor",
@@ -227,6 +285,9 @@
     },
     {
       "id": "opencode",
+      "bundleIds": [
+        "ai.opencode.desktop"
+      ],
       "npm": [
         "opencode-ai",
         "@opencode/cli",

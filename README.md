@@ -1,8 +1,58 @@
 # AI Cleaner
 
-AI Cleaner 是中文 Windows 便携卸载工具。它列出已登记的桌面应用和当前用户的 MSIX 应用，启动适用的卸载入口，再核对 Windows 的实际安装登记。它也可以归档、验证和导出受支持的应用数据。
+AI Cleaner 是面向 macOS 与 Windows 的 AI 应用安全卸载、残留清理与归档恢复工具，同时提供**免下载客户端**的在线档案工作台与 Agent 技能。
 
-## 下载与启动
+---
+
+## 无需下载客户端：GitHub Pages 生态档案与 Agent 技能
+
+可直接通过网页或 CLI Agent 使用 AI Cleaner 的最新应用档案（覆盖 Orca、Codex、Claude、Antigravity、Cursor、Windsurf、OpenClaw、OpenCode 等 23 款 AI 应用 + 任意自定义应用）：
+
+- **在线档案与一键卸载/恢复提示词工作台**：https://down1982.github.io/ai-cleaner/
+- **统一跨平台云端档案（v2 JSON）**：https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json
+- **Agent 导航索引（`llms.txt`）**：https://down1982.github.io/ai-cleaner/llms.txt
+- **安装官方 `ai-cleaner` Agent Skill**（兼容 Codex / Claude Code / Antigravity）：
+
+```bash
+mkdir -p ~/.agents/skills/ai-cleaner && \
+  curl -fsSL https://down1982.github.io/ai-cleaner/skill/SKILL.md -o ~/.agents/skills/ai-cleaner/SKILL.md
+```
+
+---
+
+## macOS 桌面端与 CLI（`tauri-app` · Tauri + Rust）
+
+位于 [`tauri-app/`](tauri-app/) 的 Tauri v2 + Rust 客户端已适配 macOS：
+
+1. **先停止再统一归档（`schema: 2` + SHA-256 校验）**：不管原文件位于 `.app`、`~/Library/Application Support`、`~/.orca`、`~/.codex`、`LaunchAgents` 还是跨 Agent 共享配置中，卸载前全部按原始绝对路径映射归档至 `~/Library/Application Support/AI Cleaner/Backups/`，逐文件校验 SHA-256 后再清理。
+2. **安装时一次性特权助手授权**：通过 `com.eyelocal.aicleaner.helper` LaunchDaemon 完成一次授权后，后续清理系统目录软链/App 无需重复弹窗。
+3. **8 大 AI 生态深度扫描 + 外科手术配置修补**：原生覆盖 `orca`、`codex`、`claude`、`cursor`、`windsurf`、`openclaw`、`opencode`、`antigravity`；仅剔除目标应用注入 `~/.codex/hooks.json`、`~/.codex/config.toml`、`~/.claude/settings.json`、`~/.gemini/config/hooks.json` 的条目，自动跳过含 `.git` 的工作区与敏感凭据。
+4. **`ai-cleaner-cli` 子命令**：
+
+```bash
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" helper-status
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan orca
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" export-sessions orca --out ~/Downloads/orca-sessions.zip --stop-first
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean orca --confirm
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" verify <归档.zip>
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore <归档.zip> [--only hooks.json] [--in-place --confirm]
+```
+
+> 本地从源码测试与构建：
+> ```bash
+> cd tauri-app/src-tauri
+> cargo test --locked
+> cargo build --release --locked --bins
+> ```
+
+---
+
+## Windows 便携卸载工具
+
+AI Cleaner 在 Windows 侧列出已登记的桌面应用和当前用户的 MSIX 应用，启动适用的卸载入口，再核对 Windows 的实际安装登记。它也可以归档、验证和导出受支持的应用数据。
+
+### 下载与启动
 
 从 [GitHub Releases](https://github.com/down1982/ai-cleaner/releases) 下载 ZIP 和同名的 `.sha256` 文件。在 PowerShell 中比较下面两条命令输出的 SHA-256。
 
@@ -13,7 +63,7 @@ Get-Content .\AI-Cleaner-0.2.2-windows-x64.zip.sha256
 
 解压整个 ZIP，然后双击 `AI-Cleaner-GUI.exe`。请保留同目录下的 `_internal`，以普通用户身份运行。支持 Windows 10/11 x64 和本机固定 NTFS 卷。发布程序未做 Authenticode 签名，Windows 可能显示 SmartScreen 提示。
 
-## 卸载应用
+### 卸载应用
 
 1. 在 **已安装应用** 中按应用名称、发布者、类型或版本搜索。单击列标题排序，按 F5 刷新。登记大小由安装程序提供，可能为空或与磁盘占用不同。
 2. 选择一项并点 **卸载所选应用**，核对应用和卸载入口后确认。厂商或 Windows 可能另行要求确认。若打开的是 **Windows 卸载列表**，在该界面中选择应用并完成操作，再回来刷新。
@@ -28,7 +78,7 @@ Get-Content .\AI-Cleaner-0.2.2-windows-x64.zip.sha256
 
 工具不会执行注册表里任意命令、静默卸载参数或脚本，也不会自行提升权限。Windows 负责系统界面中的权限和确认请求。列表涵盖本机和当前用户的可见桌面卸载登记。没有登记的便携应用、其他账户的包和系统组件不在支持范围。登记消失说明 Windows 已移除对应登记，磁盘内容仍需单独检查。
 
-## AI 应用数据与备份
+### AI 应用数据与备份
 
 | CLI 标识 | 应用 | 专属包系列目录 |
 | --- | --- | --- |
@@ -45,7 +95,7 @@ MSIX 扫描范围为精确包系列目录下的 `LocalState`、`LocalCache`、`R
 
 备份位置为 `%LOCALAPPDATA%\AI Cleaner\Backups`。ZIP 未加密，可能含会话、凭据或配置。**备份与恢复** 页可以验证 ZIP 或把内容导出至 `%LOCALAPPDATA%\AI Cleaner\Restored` 下的新目录。导出不会覆盖当前应用数据。应用版本、云端状态、Windows 权限和 DPAPI 绑定的凭据可能影响应用内重新导入。原有版本的 Codex、Claude 备份仍可验证和导出。
 
-## 命令行
+### Windows 命令行
 
 原有命令通过 `AI-Cleaner.exe` 保留。在解压后的文件夹中打开 PowerShell。
 
@@ -59,7 +109,7 @@ MSIX 扫描范围为精确包系列目录下的 `LocalState`、`LocalCache`、`R
 
 `clean` 仅处理已卸载的指定 AI 应用。核对预览后输入 `CLEAN codex` 或 `CLEAN claude`。直接按 Enter 取消。若备份已移动，先将其复制回 `Backups` 目录。
 
-## 开发与发布
+### Windows 开发与发布
 
 使用 x64 Windows 和 64 位 Python 3.14。
 

@@ -523,6 +523,517 @@ fn collect_orca_ecosystem(
     }
 }
 
+fn push_protected_if_exists(c: &mut Collector, path: &Path, owner: &str) {
+    c.push_item(
+        path,
+        owner,
+        "desktop",
+        false,
+        false,
+        "protected",
+        "protected_workspace",
+        "protected",
+        None,
+    );
+}
+
+fn push_matching_launch_agents(c: &mut Collector, lib: &Path, prefixes: &[&str], authorized: bool) {
+    let Ok(entries) = fs::read_dir(lib.join("LaunchAgents")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if prefixes.iter().any(|p| name.contains(&p.to_ascii_lowercase())) {
+            c.push_item(
+                &entry.path(),
+                "LaunchAgent 配置",
+                "desktop",
+                authorized,
+                true,
+                "delete",
+                "config",
+                "launch-agents",
+                None,
+            );
+        }
+    }
+}
+
+fn push_entries_except(
+    c: &mut Collector,
+    dir: &Path,
+    excluded: &[&str],
+    owner: &str,
+    category: &str,
+    bucket: &str,
+    authorized: bool,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    for name in names {
+        if excluded.contains(&name.as_str()) {
+            continue;
+        }
+        c.push_item(
+            &dir.join(name),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            category,
+            bucket,
+            None,
+        );
+    }
+}
+
+fn collect_codex_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_codex = home.join(".codex");
+
+    for (rel, owner) in [
+        ("sessions", "Codex 本地会话"),
+        ("archived_sessions", "Codex 归档会话"),
+        ("history.jsonl", "Codex 历史记录"),
+        ("log", "Codex 会话日志"),
+        ("config.toml", "Codex 全局配置"),
+        ("hooks.json", "Codex Hooks 配置"),
+    ] {
+        c.push_item(
+            &dot_codex.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/codex",
+            None,
+        );
+    }
+    push_protected_if_exists(&mut *c, &dot_codex.join("auth.json"), "受保护凭据文件（auth.json）");
+    push_protected_if_exists(
+        &mut *c,
+        &home.join(".agents").join("skills"),
+        "多 Agent 共享技能目录（~/.agents/skills，禁止整删）",
+    );
+
+    if !backup_only {
+        c.push_item(
+            &dot_codex.join("models_cache.json"),
+            "模型缓存",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/codex",
+            None,
+        );
+        push_entries_except(
+            c,
+            &dot_codex,
+            &[
+                "sessions",
+                "archived_sessions",
+                "history.jsonl",
+                "log",
+                "config.toml",
+                "hooks.json",
+                "auth.json",
+                "models_cache.json",
+            ],
+            "Codex 运行数据",
+            "app_data",
+            "app-support/dot-codex",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.openai.codex", "Codex", app_path, "codex"),
+            "com.openai.codex",
+            app_path,
+            authorized,
+            false,
+        );
+        c.push_item(
+            &lib.join("Application Support").join("Codex"),
+            "Codex 桌面应用数据",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support",
+            None,
+        );
+    }
+}
+
+fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_claude = home.join(".claude");
+
+    for (rel, owner) in [
+        ("projects", "Claude 项目会话"),
+        ("history.jsonl", "Claude 对话历史"),
+        ("todos", "Claude 任务清单"),
+        ("plans", "Claude 执行计划"),
+        ("settings.json", "Claude Code 设置"),
+    ] {
+        c.push_item(
+            &dot_claude.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/claude",
+            None,
+        );
+    }
+    c.push_item(
+        &home.join(".claude.json"),
+        "Claude 全局 MCP 与项目状态",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "session",
+        "sessions/claude",
+        None,
+    );
+    push_protected_if_exists(c, &dot_claude.join(".credentials.json"), "受保护认证凭据（.credentials.json）");
+    push_protected_if_exists(
+        c,
+        &home.join(".agents").join("skills"),
+        "多 Agent 共享技能目录（~/.agents/skills，禁止整删）",
+    );
+
+    if !backup_only {
+        c.push_item(
+            &dot_claude.join("shell-snapshots"),
+            "Shell 快照缓存",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/claude",
+            None,
+        );
+        push_entries_except(
+            c,
+            &dot_claude,
+            &[
+                "projects",
+                "history.jsonl",
+                "todos",
+                "plans",
+                "settings.json",
+                ".credentials.json",
+                "shell-snapshots",
+            ],
+            "Claude Code 数据",
+            "app_data",
+            "app-support/dot-claude",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.anthropic.claudefordesktop", "Claude", app_path, "claude"),
+            "com.anthropic.claudefordesktop",
+            app_path,
+            authorized,
+            false,
+        );
+        c.push_item(
+            &lib.join("Application Support").join("Claude"),
+            "Claude 桌面数据",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support",
+            None,
+        );
+        push_matching_launch_agents(c, &lib, &["anthropic.claude"], authorized);
+    }
+}
+
+fn collect_cursor_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let app_support = lib.join("Application Support").join("Cursor");
+    let dot_cursor = home.join(".cursor");
+
+    for (path, owner) in [
+        (app_support.join("User").join("globalStorage").join("state.vscdb"), "Cursor 全局会话状态库"),
+        (app_support.join("User").join("globalStorage").join("state.vscdb.backup"), "Cursor 状态备份"),
+        (app_support.join("User").join("workspaceStorage"), "Cursor 工作区会话"),
+        (dot_cursor.join("chats"), "Cursor 对话记录"),
+        (dot_cursor.join("projects"), "Cursor 项目记忆"),
+        (dot_cursor.join("mcp.json"), "Cursor MCP 配置"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/cursor", None);
+    }
+    push_protected_if_exists(
+        c,
+        &lib.join("Application Support").join("Code"),
+        "VS Code 独立数据目录（勿与 Cursor 混淆）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_cursor,
+            &["chats", "projects", "mcp.json"],
+            "Cursor 扩展与用户数据",
+            "app_data",
+            "app-support/dot-cursor",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.todesktop.230313mzl4w4u92", "Cursor", app_path, "cursor"),
+            "com.todesktop.230313mzl4w4u92",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_windsurf_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let app_support = lib.join("Application Support").join("Windsurf");
+    let dot_codeium_windsurf = home.join(".codeium").join("windsurf");
+
+    for (path, owner) in [
+        (dot_codeium_windsurf.join("cascade"), "Windsurf Cascade 会话"),
+        (dot_codeium_windsurf.join("memories"), "Windsurf 记忆目录"),
+        (dot_codeium_windsurf.join("mcp_config.json"), "Windsurf MCP 配置"),
+        (app_support.join("User").join("workspaceStorage"), "Windsurf 工作区存储"),
+        (app_support.join("User").join("globalStorage"), "Windsurf 全局存储"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/windsurf", None);
+    }
+    // Never delete parent ~/.codeium because other IDEs may host Codeium extensions there.
+    if home.join(".codeium").is_dir() {
+        push_protected_if_exists(
+            c,
+            &home.join(".codeium"),
+            "共享 Codeium 根目录（仅清理 windsurf 子目录，勿整删）",
+        );
+    }
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_codeium_windsurf,
+            &["cascade", "memories", "mcp_config.json"],
+            "Windsurf 索引与运行时",
+            "app_data",
+            "app-support/codeium-windsurf",
+            authorized,
+        );
+        c.push_item(
+            &home.join(".windsurf"),
+            "Windsurf 用户配置",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support/dot-windsurf",
+            None,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.exafunction.windsurf", "Windsurf", app_path, "windsurf"),
+            "com.exafunction.windsurf",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_openclaw_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_claw = home.join(".openclaw");
+
+    for (rel, owner) in [
+        ("agents", "OpenClaw 智能体"),
+        ("sessions", "OpenClaw 会话"),
+        ("workspace", "OpenClaw 工作区记忆"),
+        ("memory", "OpenClaw 长期记忆"),
+    ] {
+        c.push_item(
+            &dot_claw.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/openclaw",
+            None,
+        );
+    }
+    push_protected_if_exists(
+        c,
+        &dot_claw.join("openclaw.json"),
+        "受保护网关配置与通道 Token（openclaw.json）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_claw,
+            &["agents", "sessions", "workspace", "memory", "openclaw.json"],
+            "OpenClaw 数据",
+            "app_data",
+            "app-support/dot-openclaw",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("bot.molt.mac", "OpenClaw", app_path, "openclaw"),
+            "bot.molt.mac",
+            app_path,
+            authorized,
+            false,
+        );
+        push_matching_launch_agents(c, &lib, &["openclaw", "molt"], authorized);
+    }
+}
+
+fn collect_opencode_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let share_dir = home.join(".local").join("share").join("opencode");
+
+    push_protected_if_exists(
+        c,
+        &share_dir.join("auth.json"),
+        "受保护 API 凭据（~/.local/share/opencode/auth.json）",
+    );
+    push_entries_except(
+        c,
+        &share_dir,
+        &["auth.json"],
+        "OpenCode 本地会话库",
+        "session",
+        "sessions/opencode",
+        authorized,
+    );
+    c.push_item(
+        &home.join(".local").join("state").join("opencode"),
+        "OpenCode 状态目录",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "session",
+        "sessions/opencode-state",
+        None,
+    );
+    c.push_item(
+        &home.join(".config").join("opencode"),
+        "OpenCode 全局配置",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "config",
+        "config/opencode",
+        None,
+    );
+
+    if !backup_only {
+        c.push_item(
+            &home.join(".cache").join("opencode"),
+            "OpenCode 缓存",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/opencode",
+            None,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("ai.opencode.desktop", "OpenCode", app_path, "opencode"),
+            "ai.opencode.desktop",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let agy_dir = home.join(".gemini").join("antigravity");
+    let app_support = lib.join("Application Support").join("Antigravity");
+
+    for (path, owner) in [
+        (agy_dir.join("brain"), "Antigravity Brain 产物"),
+        (agy_dir.join("conversations"), "Antigravity 会话记录"),
+        (agy_dir.join("knowledge"), "Antigravity 知识记忆"),
+        (app_support.join("User").join("workspaceStorage"), "Antigravity 工作区存储"),
+        (app_support.join("User").join("globalStorage"), "Antigravity 全局存储"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/antigravity", None);
+    }
+
+    push_protected_if_exists(
+        c,
+        &home.join(".gemini").join("settings.json"),
+        "Gemini CLI 共享配置（~/.gemini/settings.json，禁止整删 ~/.gemini）",
+    );
+    push_protected_if_exists(
+        c,
+        &home.join(".gemini").join("config").join("rules"),
+        "用户自定义规则目录（~/.gemini/config/rules）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &agy_dir,
+            &["brain", "conversations", "knowledge"],
+            "Antigravity 运行数据",
+            "app_data",
+            "app-support/dot-antigravity",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.google.antigravity", "Antigravity", app_path, "antigravity"),
+            "com.google.antigravity",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
 fn collect_generic_macos(
     c: &mut Collector,
     app: &AppEntry,
@@ -608,6 +1119,32 @@ fn collect_generic_macos(
     }
 }
 
+fn synthetic_entry(bundle_id: &str, name: &str, app_path: &Path, profile: &str) -> AppEntry {
+    AppEntry {
+        id: format!("macapp|{}", bundle_id.to_ascii_lowercase()),
+        name: name.into(),
+        publisher: profile.into(),
+        version: String::new(),
+        install_date: String::new(),
+        size_kb: 0,
+        install_location: app_path.to_string_lossy().into_owned(),
+        install_type: "macOS 应用 (.app)".into(),
+        uninstall_string: String::new(),
+        icon_source: None,
+        action_token: String::new(),
+        backup_profile: Some(profile.into()),
+        ai_profile: Some(profile.into()),
+        kind: "app".into(),
+        has_npm: false,
+        can_uninstall: false,
+        install: Install::MacApp {
+            bundle_id: bundle_id.into(),
+            app_path: app_path.to_path_buf(),
+        },
+        data_profile: Some(profile.into()),
+    }
+}
+
 pub fn scan(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool) -> ScanResult {
     let mut c = Collector::new();
     let (bundle_id, app_path) = bundle_identity(app);
@@ -616,10 +1153,22 @@ pub fn scan(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool
     } else {
         app.data_profile.as_deref()
     };
-    if profile == Some("orca") {
-        collect_orca_ecosystem(&mut c, authorized, backup_only, &app_path);
-    } else if let Some(bid) = bundle_id.as_deref() {
-        collect_generic_macos(&mut c, app, bid, &app_path, authorized, backup_only);
+    match profile {
+        Some("orca") => collect_orca_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("codex") => collect_codex_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("claude") => collect_claude_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("cursor") => collect_cursor_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("windsurf") => collect_windsurf_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("openclaw") => collect_openclaw_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("opencode") => collect_opencode_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("antigravity") => {
+            collect_antigravity_ecosystem(&mut c, authorized, backup_only, &app_path);
+        }
+        _ => {
+            if let Some(bid) = bundle_id.as_deref() {
+                collect_generic_macos(&mut c, app, bid, &app_path, authorized, backup_only);
+            }
+        }
     }
 
     ScanResult {
@@ -637,38 +1186,88 @@ pub fn scan(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool
 }
 
 pub fn synthetic_uninstalled_app(profile: &str) -> Option<AppEntry> {
-    match profile.to_ascii_lowercase().as_str() {
-        "orca" => Some(AppEntry {
-            id: "macapp|com.stablyai.orca".into(),
-            name: "Orca".into(),
-            publisher: "stablyai".into(),
-            version: String::new(),
-            install_date: String::new(),
-            size_kb: 0,
-            install_location: "/Applications/Orca.app".into(),
-            install_type: "macOS 应用 (.app)".into(),
-            uninstall_string: String::new(),
-            icon_source: None,
-            action_token: String::new(),
-            backup_profile: Some("orca".into()),
-            ai_profile: Some("orca".into()),
-            kind: "app".into(),
-            has_npm: false,
-            can_uninstall: false,
-            install: Install::MacApp {
-                bundle_id: "com.stablyai.orca".into(),
-                app_path: PathBuf::from("/Applications/Orca.app"),
-            },
-            data_profile: Some("orca".into()),
-        }),
-        _ => None,
-    }
+    let (bundle_id, name, app_path, id) = match profile.to_ascii_lowercase().as_str() {
+        "orca" => ("com.stablyai.orca", "Orca", "/Applications/Orca.app", "orca"),
+        "codex" => ("com.openai.codex", "Codex", "/Applications/Codex.app", "codex"),
+        "claude" => (
+            "com.anthropic.claudefordesktop",
+            "Claude",
+            "/Applications/Claude.app",
+            "claude",
+        ),
+        "cursor" => (
+            "com.todesktop.230313mzl4w4u92",
+            "Cursor",
+            "/Applications/Cursor.app",
+            "cursor",
+        ),
+        "windsurf" => (
+            "com.exafunction.windsurf",
+            "Windsurf",
+            "/Applications/Windsurf.app",
+            "windsurf",
+        ),
+        "openclaw" => (
+            "bot.molt.mac",
+            "OpenClaw",
+            "/Applications/OpenClaw.app",
+            "openclaw",
+        ),
+        "opencode" => (
+            "ai.opencode.desktop",
+            "OpenCode",
+            "/Applications/OpenCode.app",
+            "opencode",
+        ),
+        "antigravity" => (
+            "com.google.antigravity",
+            "Antigravity",
+            "/Applications/Antigravity.app",
+            "antigravity",
+        ),
+        _ => return None,
+    };
+    Some(synthetic_entry(bundle_id, name, Path::new(app_path), id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::Fixture;
+
+    #[test]
+    fn synthetic_uninstalled_apps_cover_all_eight_macos_ecosystems() {
+        for profile in [
+            "orca",
+            "codex",
+            "claude",
+            "cursor",
+            "windsurf",
+            "openclaw",
+            "opencode",
+            "antigravity",
+        ] {
+            let app = synthetic_uninstalled_app(profile)
+                .unwrap_or_else(|| panic!("missing synthetic app for {profile}"));
+            assert_eq!(app.data_profile.as_deref(), Some(profile));
+            assert_eq!(app.ai_profile.as_deref(), Some(profile));
+        }
+        assert!(synthetic_uninstalled_app("nonexistent-app").is_none());
+    }
+
+    #[test]
+    fn protected_credentials_helper_marks_items_non_selectable() {
+        let fixture = Fixture::new();
+        let cred = fixture.path.join("auth.json");
+        fs::write(&cred, b"{\"token\":\"secret\"}").unwrap();
+
+        let mut c = Collector::new();
+        push_protected_if_exists(&mut c, &cred, "受保护凭据文件（auth.json）");
+        assert_eq!(c.items.len(), 1);
+        assert!(!c.items[0].selectable);
+        assert!(!c.items[0].backup);
+        assert_eq!(c.items[0].action_kind.as_deref(), Some("protected"));
+    }
 
     #[test]
     fn protected_git_workspace_detection_identifies_git_trees() {

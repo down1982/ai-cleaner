@@ -5,8 +5,10 @@ on:
   push:
     branches:
       - main
+      - feat/tauri-app
     paths:
       - 'site/**'
+      - 'skills/ai-cleaner/SKILL.md'
       - 'scripts/build-site-data.mjs'
       - 'tauri-app/src-tauri/rules/baseline.json'
       - '.github/workflows/pages.yml'
