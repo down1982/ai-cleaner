@@ -322,6 +322,7 @@ pub use imp::*;
 
 #[cfg(not(windows))]
 mod imp {
+    #[cfg(target_os = "macos")]
     use base64::Engine;
     use std::collections::HashMap;
     use std::path::Path;
@@ -370,8 +371,45 @@ mod imp {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = title;
-            Err("当前系统暂不支持目录选择器。".into())
+            linux_choose_directory(title)
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn linux_choose_directory(title: &str) -> Result<Option<String>, String> {
+        let attempts: [(&str, Vec<String>); 2] = [
+            (
+                "zenity",
+                vec![
+                    "--file-selection".into(),
+                    "--directory".into(),
+                    format!("--title={title}"),
+                ],
+            ),
+            (
+                "kdialog",
+                vec![
+                    "--getexistingdirectory".into(),
+                    "/".into(),
+                    "--title".into(),
+                    title.into(),
+                ],
+            ),
+        ];
+        for (program, args) in attempts {
+            match Command::new(program).args(&args).output() {
+                Ok(output) => {
+                    let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if output.status.success() && !chosen.is_empty() {
+                        return Ok(Some(chosen));
+                    }
+                    return Ok(None);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(format!("无法选择目录。{err}")),
+            }
+        }
+        Err("请先安装 zenity 或 kdialog 以使用目录选择器。".into())
     }
 
     pub fn open_directory(path: &Path) -> Result<(), String> {
@@ -385,8 +423,11 @@ mod imp {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = path;
-            Err("当前系统暂不支持打开目录。".into())
+            Command::new("xdg-open")
+                .arg(path)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(())
         }
     }
 

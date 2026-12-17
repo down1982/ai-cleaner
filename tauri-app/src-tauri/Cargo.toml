@@ -1,6 +1,6 @@
 [package]
 name = "ai-cleaner"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2021"
 description = "AI Cleaner - 卸载 AI 工具"
 default-run = "ai-cleaner"

@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tauri-app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+      - name: Install Tauri CLI dependencies
+        working-directory: tauri-app
+        run: npm ci
+      - name: Run Rust unit tests
+        working-directory: tauri-app/src-tauri
+        run: cargo test --locked
+      - name: Build CLI and helper
+        working-directory: tauri-app/src-tauri
+        run: cargo build --release --locked --bin ai-cleaner-cli --bin ai-cleaner-helper
+      - name: Build .app bundle
+        working-directory: tauri-app
+        run: npx tauri build --bundles app
+      - name: Package .dmg and CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage-dmg
+          APP_SRC="tauri-app/src-tauri/target/release/bundle/macos/AI Cleaner.app"
+          cp tauri-app/src-tauri/target/release/ai-cleaner-cli "$APP_SRC/Contents/MacOS/"
+          cp tauri-app/src-tauri/target/release/ai-cleaner-helper "$APP_SRC/Contents/MacOS/"
+          chmod +x "$APP_SRC/Contents/MacOS/ai-cleaner-cli" "$APP_SRC/Contents/MacOS/ai-cleaner-helper"
+          codesign --force --deep --sign - "$APP_SRC"
+          VERSION=$(node -e 'console.log(require("./tauri-app/package.json").version)')
+          cp -R "$APP_SRC" "stage-dmg/AI Cleaner.app"
+          ln -s /Applications stage-dmg/Applications
+          hdiutil create -volname "AI Cleaner" -srcfolder stage-dmg -ov -format UDZO "dist/AI-Cleaner-${VERSION}-macos-arm64.dmg"
+          tar -czf "dist/AI-Cleaner-${VERSION}-macos-arm64-cli.tar.gz" -C tauri-app/src-tauri/target/release ai-cleaner-cli ai-cleaner-helper
+          cd dist
+          for f in *; do shasum -a 256 "$f" > "$f.sha256"; done
+          ls -lh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tauri-app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+      - name: Install Tauri CLI dependencies
+        working-directory: tauri-app
+        run: npm ci
+      - name: Run Rust unit tests
+        working-directory: tauri-app/src-tauri
+        run: cargo test --locked
+      - name: Build CLI
+        working-directory: tauri-app/src-tauri
+        run: cargo build --release --locked --bin ai-cleaner-cli
+      - name: Build NSIS installer
+        working-directory: tauri-app
+        run: npx tauri build --bundles nsis
+      - name: Package installer and portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content tauri-app/package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
+          $setup = Get-ChildItem tauri-app/src-tauri/target/release/bundle/nsis -Filter *setup.exe | Select-Object -First 1
+          Copy-Item $setup.FullName "dist/AI-Cleaner-$version-windows-x64-setup.exe"
+          Copy-Item tauri-app/src-tauri/target/release/ai-cleaner.exe stage/AI-Cleaner.exe
+          Copy-Item tauri-app/src-tauri/target/release/ai-cleaner-cli.exe stage/ai-cleaner-cli.exe
+          Copy-Item README.md stage/README.md
+          Compress-Archive -Path "stage/*" -DestinationPath "dist/AI-Cleaner-$version-windows-x64-portable.zip" -Force
+          Get-ChildItem dist | Where-Object { $_.Extension -ne '.sha256' } | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Set-Content -Path "$($_.FullName).sha256" -Encoding ascii
+          }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tauri-app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+      - name: Install Tauri CLI dependencies
+        working-directory: tauri-app
+        run: npm ci
+      - name: Run Rust unit tests
+        working-directory: tauri-app/src-tauri
+        run: cargo test --locked
+      - name: Build CLI
+        working-directory: tauri-app/src-tauri
+        run: cargo build --release --locked --bin ai-cleaner-cli
+      - name: Build .deb and AppImage
+        working-directory: tauri-app
+        env:
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx tauri build --bundles deb,appimage
+      - name: Package Linux assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -e 'console.log(require("./tauri-app/package.json").version)')
+          mkdir -p dist
+          B=tauri-app/src-tauri/target/release/bundle
+          cp "$(ls $B/deb/*.deb | head -n 1)" "dist/AI-Cleaner-${VERSION}-linux-amd64.deb"
+          cp "$(ls $B/appimage/*.AppImage | head -n 1)" "dist/AI-Cleaner-${VERSION}-linux-x86_64.AppImage"
+          tar -czf "dist/AI-Cleaner-${VERSION}-linux-x86_64-cli.tar.gz" -C tauri-app/src-tauri/target/release ai-cleaner-cli
+          cd dist
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          ls -lh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+      - name: Verify and publish
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum --check *.sha256
+          cat *.sha256 > SHA256SUMS.txt
+          cat > ../release-notes.md <<EOF
+          ## AI Cleaner ${TAG}
+
+          macOS / Windows / Linux 三端安装包 · Installers for all three platforms.
+
+          | 平台 Platform | 安装包 Package |
+          | --- | --- |
+          | macOS (Apple Silicon) | \`.dmg\` + CLI \`.tar.gz\` |
+          | Windows x64 | \`-setup.exe\` 安装程序 + \`-portable.zip\` 便携版 |
+          | Linux x86_64 | \`.deb\` + \`.AppImage\` + CLI \`.tar.gz\` |
+
+          校验 Verify: \`sha256sum --check SHA256SUMS.txt\`
+
+          在线工作台 Web workbench: https://down1982.github.io/ai-cleaner/
+          EOF
+          sed -i 's/^          //' ../release-notes.md
+          FILES=$(ls | grep -v '\.sha256$')
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+            gh release edit "$TAG" --draft=false --latest --title "AI Cleaner $TAG" --notes-file ../release-notes.md
+          else
+            gh release create "$TAG" $FILES --title "AI Cleaner $TAG" --latest --verify-tag --notes-file ../release-notes.md
+          fi

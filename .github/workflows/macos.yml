@@ -9,9 +9,6 @@ on:
   push:
     branches:
       - main
-      - feat/tauri-app
-    tags:
-      - 'v*'
 
 permissions:
   contents: read
@@ -88,30 +85,3 @@ jobs:
             dist-macos/AI-Cleaner-*-macos-arm64-cli.tar.gz
             dist-macos/AI-Cleaner-*-macos-arm64-cli.tar.gz.sha256
           if-no-files-found: error
-
-  attach-release:
-    if: github.ref_type == 'tag'
-    needs: test-and-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-arm64
-          path: release-macos
-
-      - name: Upload macOS assets to Release
-        working-directory: release-macos
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          sha256sum --check *.sha256
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" * --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" * \
-              --title "AI Cleaner $GITHUB_REF_NAME" --draft --verify-tag --generate-notes
-          fi

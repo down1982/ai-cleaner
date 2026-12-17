@@ -6,6 +6,7 @@ pub mod config;
 mod folders;
 pub mod leftovers;
 pub mod lineage;
+pub mod linux_apps;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod model;

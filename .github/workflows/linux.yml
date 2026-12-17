@@ -1,0 +1,60 @@
+name: Linux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tauri-app/**'
+      - '.github/workflows/linux.yml'
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tauri-app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+
+      - name: Install Tauri CLI dependencies
+        working-directory: tauri-app
+        run: npm ci
+
+      - name: Run Rust unit tests
+        working-directory: tauri-app/src-tauri
+        run: cargo test --locked
+
+      - name: Build CLI
+        working-directory: tauri-app/src-tauri
+        run: cargo build --release --locked --bin ai-cleaner-cli
+
+      - name: Build .deb and AppImage
+        working-directory: tauri-app
+        env:
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: npx tauri build --bundles deb,appimage

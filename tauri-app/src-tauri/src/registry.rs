@@ -274,7 +274,7 @@ impl Scan {
         #[cfg(target_os = "macos")]
         let desktop = std::thread::spawn(crate::macos::apps::installed);
         #[cfg(all(not(windows), not(target_os = "macos")))]
-        let desktop = std::thread::spawn(|| (Vec::new(), true));
+        let desktop = std::thread::spawn(crate::linux_apps::installed);
 
         #[cfg(windows)]
         let packages = std::thread::spawn(|| {
