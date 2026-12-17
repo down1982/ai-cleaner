@@ -150,6 +150,9 @@ impl Collector {
             lineage_tag: None,
             lineage_source: None,
             lineage_detail: None,
+            title: None,
+            subtitle: None,
+            extra_paths: Vec::new(),
         });
     }
 
@@ -158,14 +161,27 @@ impl Collector {
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.kind == "dir" && item.action_kind.as_deref() != Some("protected"))
+            .filter(|(_, item)| {
+                (item.kind == "dir" || !item.extra_paths.is_empty())
+                    && item.action_kind.as_deref() != Some("protected")
+                    && item.kind != "link"
+            })
             .map(|(idx, _)| idx)
             .collect();
         if dirs.is_empty() {
             return;
         }
+        let measure_item = |item: &Leftover| -> (u64, u64) {
+            let (mut size, mut files) = measure_entry(Path::new(&item.path));
+            for extra in &item.extra_paths {
+                let (s, f) = measure_entry(Path::new(extra));
+                size = size.saturating_add(s);
+                files = files.saturating_add(f);
+            }
+            (size, files)
+        };
         let measured: Vec<(usize, (u64, u64))> = if dirs.len() == 1 {
-            vec![(dirs[0], measure_entry(Path::new(&self.items[dirs[0]].path)))]
+            vec![(dirs[0], measure_item(&self.items[dirs[0]]))]
         } else {
             let workers = std::thread::available_parallelism()
                 .map(|n| n.get())
@@ -174,13 +190,14 @@ impl Collector {
                 .min(dirs.len());
             let chunk = dirs.len().div_ceil(workers);
             let items = &self.items;
+            let measure_item = &measure_item;
             std::thread::scope(|scope| {
                 let handles: Vec<_> = dirs
                     .chunks(chunk)
                     .map(|part| {
                         scope.spawn(move || {
                             part.iter()
-                                .map(|&idx| (idx, measure_entry(Path::new(&items[idx].path))))
+                                .map(|&idx| (idx, measure_item(&items[idx])))
                                 .collect::<Vec<_>>()
                         })
                     })
@@ -207,13 +224,20 @@ impl Collector {
         selectable: bool,
     ) {
         let len_before = self.items.len();
+        let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
         self.push_item(
             path,
             owner,
             "ai",
             selectable,
             selectable,
-            if selectable { "delete" } else { "protected" },
+            if !selectable {
+                "protected"
+            } else if is_link {
+                "unlink_symlink"
+            } else {
+                "delete"
+            },
             category,
             archive_bucket,
             None,
@@ -1424,6 +1448,177 @@ fn push_recent_session_files(
     }
 }
 
+struct AgyRow {
+    id: String,
+    title: String,
+    workspace: String,
+    modified: String,
+    parent: String,
+}
+
+fn query_antigravity_rows(db: &Path) -> Vec<AgyRow> {
+    if !db.is_file() {
+        return Vec::new();
+    }
+    let sep = "\u{1f}";
+    let sql = "SELECT conversation_id, replace(replace(title, char(10), ' '), char(13), ' '), workspace_uris, last_modified_time, parent_conversation_id FROM conversation_summaries ORDER BY last_modified_time DESC;";
+    let mut cmd = std::process::Command::new("/usr/bin/sqlite3");
+    cmd.args(["-readonly", "-cmd", ".timeout 500", "-separator", sep])
+        .arg(db)
+        .arg(sql);
+    let Ok(output) = crate::system::probe(&mut cmd, std::time::Duration::from_secs(3)) else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split(sep).collect();
+            (f.len() >= 5 && !f[0].is_empty()).then(|| AgyRow {
+                id: f[0].to_string(),
+                title: f[1].trim().to_string(),
+                workspace: f[2].to_string(),
+                modified: f[3].to_string(),
+                parent: f[4].trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+fn agy_project_name(workspace_uris: &str) -> Option<String> {
+    let start = workspace_uris.find("file://")? + "file://".len();
+    let rest = &workspace_uris[start..];
+    let end = rest.find(['"', ',', ']']).unwrap_or(rest.len());
+    let name = rest[..end].trim_end_matches('/').rsplit('/').next()?.replace("%20", " ");
+    (!name.is_empty()).then_some(name)
+}
+
+fn agy_conv_files(root: &Path, id: &str) -> Vec<PathBuf> {
+    let convs = root.join("conversations");
+    [
+        convs.join(format!("{id}.db")),
+        convs.join(format!("{id}.pb")),
+        root.join("brain").join(id),
+        convs.join(format!("{id}.db-wal")),
+        convs.join(format!("{id}.db-shm")),
+    ]
+    .into_iter()
+    .filter(|p| fs::symlink_metadata(p).is_ok())
+    .collect()
+}
+
+fn push_agy_conversation(
+    c: &mut Collector,
+    files: Vec<PathBuf>,
+    title: String,
+    subtitle: String,
+) {
+    let Some((primary, extra)) = files.split_first() else {
+        return;
+    };
+    c.push_in_app(primary, "Antigravity 会话", "session", "sessions/antigravity", false, true);
+    if let Some(last) = c.items.last_mut() {
+        if Path::new(&last.path) == primary.as_path() {
+            last.title = Some(title);
+            last.subtitle = Some(subtitle);
+            last.extra_paths = extra.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        }
+    }
+}
+
+/// Lists every Antigravity conversation as one readable item (with its sub-agent runs and sidecar files).
+fn push_antigravity_conversations(c: &mut Collector, root: &Path) {
+    let rows = query_antigravity_rows(&root.join("conversation_summaries.db"));
+    let known: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut children: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
+    let mut child_ids: BTreeSet<&str> = BTreeSet::new();
+    for r in &rows {
+        if !r.parent.is_empty() && known.contains(r.parent.as_str()) {
+            children.entry(r.parent.as_str()).or_default().push(r.id.as_str());
+            child_ids.insert(r.id.as_str());
+        }
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for r in rows.iter().filter(|r| !child_ids.contains(r.id.as_str())) {
+        let mut files = agy_conv_files(root, &r.id);
+        if files.is_empty() {
+            continue;
+        }
+        seen.insert(r.id.clone());
+        let kids = children.get(r.id.as_str()).cloned().unwrap_or_default();
+        let mut kid_count = 0;
+        for kid in kids {
+            let more = agy_conv_files(root, kid);
+            if !more.is_empty() {
+                kid_count += 1;
+                files.extend(more);
+            }
+            seen.insert(kid.to_string());
+        }
+        let short: String = r.id.chars().take(8).collect();
+        let title = if r.title.is_empty() {
+            format!("未命名会话 · {short}")
+        } else {
+            r.title.clone()
+        };
+        let mut sub = crate::metadata::month_day(&r.modified).unwrap_or_default();
+        if let Some(project) = agy_project_name(&r.workspace) {
+            if !sub.is_empty() {
+                sub.push_str(" · ");
+            }
+            sub.push_str(&project);
+        }
+        if kid_count > 0 {
+            sub.push_str(&format!(" · 含 {kid_count} 个子任务"));
+        }
+        push_agy_conversation(c, files, title, sub);
+    }
+
+    // Conversations that exist on disk but are missing from the summary index.
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    if let Ok(entries) = fs::read_dir(root.join("conversations")) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if matches!(p.extension().and_then(|x| x.to_str()), Some("db" | "pb")) {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    ids.insert(stem.to_string());
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(root.join("brain")) {
+        for e in entries.flatten() {
+            if let Some(name) = e.file_name().to_str() {
+                if name.len() >= 32 && name.contains('-') {
+                    ids.insert(name.to_string());
+                }
+            }
+        }
+    }
+    let mut rest: Vec<(std::time::SystemTime, String, Vec<PathBuf>)> = ids
+        .into_iter()
+        .filter(|id| !seen.contains(id) && !child_ids.contains(id.as_str()) && !known.contains(id.as_str()))
+        .filter_map(|id| {
+            let files = agy_conv_files(root, &id);
+            let mtime = fs::metadata(files.first()?).ok()?.modified().ok()?;
+            Some((mtime, id, files))
+        })
+        .collect();
+    rest.sort_by(|a, b| b.0.cmp(&a.0));
+    for (mtime, id, files) in rest {
+        let dt: chrono::DateTime<chrono::Local> = mtime.into();
+        let short: String = id.chars().take(8).collect();
+        push_agy_conversation(
+            c,
+            files,
+            format!("历史会话 · {short}"),
+            format!("{} · 无摘要记录", dt.format("%m-%d")),
+        );
+    }
+}
+
 fn push_launch_agents_for(c: &mut Collector, bundle_id: Option<&str>, tokens: &[&str]) {
     let dir = home_dir().join("Library").join("LaunchAgents");
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -1467,7 +1662,7 @@ pub fn scan_in_app(
     match profile {
         Some("codex") => {
             let root = home.join(".codex");
-            push_recent_session_files(&mut c, &root.join("sessions"), "Codex 会话", "sessions/codex", 40);
+            push_recent_session_files(&mut c, &root.join("sessions"), "Codex 会话", "sessions/codex", 200);
             for (rel, owner) in [
                 ("archived_sessions", "已归档会话"),
                 ("computer-use", "Computer Use 录制"),
@@ -1493,15 +1688,11 @@ pub fn scan_in_app(
         Some("antigravity") => {
             let root = home.join(".gemini").join("antigravity");
             let agy_support = app_support.join("Antigravity");
-            for (path, owner) in [
-                (root.join("conversations"), "Antigravity 会话"),
-                (root.join("brain"), "Antigravity Brain"),
-                (root.join("knowledge"), "Antigravity 知识库"),
-                (root.join("conversation_summaries.db"), "会话摘要库"),
-                (agy_support.join("User").join("workspaceStorage"), "工作区存储"),
-            ] {
-                c.push_in_app(&path, owner, "session", "sessions/antigravity", false, true);
-            }
+            push_antigravity_conversations(&mut c, &root);
+            c.push_in_app(&root.join("knowledge"), "Antigravity 知识库", "session", "sessions/antigravity", false, true);
+            c.push_in_app(&root.join("conversation_summaries.db"), "会话摘要索引库", "config", "config/antigravity", false, true);
+            c.push_in_app(&agy_support.join("User").join("workspaceStorage"), "工作区存储", "config", "config/antigravity", false, true);
+            c.push_in_app(&root.join("brain").join("tempmediaStorage"), "临时媒体缓存", "cache", "caches/antigravity", true, true);
             push_subdirs_in_app(&mut c, &home.join(".gemini").join("config").join("plugins"), "Gemini/Agy 插件", "skill", "skills/antigravity", false, true);
             push_subdirs_in_app(&mut c, &home.join(".gemini").join("config").join("rules"), "用户自定义规则", "config", "config/antigravity", false, true);
             c.push_in_app(&root.join("cache"), "Antigravity 缓存", "cache", "caches/antigravity", true, true);
@@ -1551,7 +1742,7 @@ pub fn scan_in_app(
             let root = home.join(".kiro");
             let support = app_support.join("kirocrew-desktop");
             c.push_in_app(&root.join("crew"), "KiroCrew 运行时", "runtime", "runtimes/kirocrew", false, true);
-            push_recent_session_files(&mut c, &root.join("session-index"), "KiroCrew 会话索引", "sessions/kirocrew", 40);
+            push_recent_session_files(&mut c, &root.join("session-index"), "KiroCrew 会话索引", "sessions/kirocrew", 200);
             for (path, owner) in [
                 (root.join("sessions"), "KiroCrew 会话"),
                 (root.join("mates"), "KiroCrew Mates"),
@@ -1598,7 +1789,7 @@ pub fn scan_in_app(
             push_electron_caches(&mut c, Some(&app_support.join("cc-switch")), bundle_id.as_deref(), &compact, &app.name);
         }
         Some("claude") => {
-            push_recent_session_files(&mut c, &home.join(".claude").join("projects"), "Claude Code 会话", "sessions/claude", 40);
+            push_recent_session_files(&mut c, &home.join(".claude").join("projects"), "Claude Code 会话", "sessions/claude", 200);
             c.push_in_app(&home.join(".claude.json"), "Claude MCP 与项目状态", "session", "sessions/claude", false, true);
             let claude_support = app_support.join("Claude");
             c.push_in_app(&claude_support.join("local-agent-mode-sessions"), "Claude 桌面本地会话", "session", "sessions/claude", false, true);
@@ -1631,6 +1822,7 @@ pub fn scan_in_app(
 
     c.finalize_sizes();
     crate::lineage::OriginIndex::build(installed_profiles).annotate(profile, &mut c.items);
+    crate::metadata::enrich_in_app_items(profile, &mut c.items);
 
     let running = if let Install::MacApp {
         bundle_id: bid,

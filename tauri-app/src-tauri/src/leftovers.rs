@@ -159,6 +159,9 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             lineage_tag: None,
             lineage_source: None,
             lineage_detail: None,
+            title: None,
+            subtitle: None,
+            extra_paths: Vec::new(),
         });
     };
     let profile = if backup_only {

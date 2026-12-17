@@ -140,6 +140,12 @@ pub struct Leftover {
     pub lineage_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineage_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(skip)]
+    pub extra_paths: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]

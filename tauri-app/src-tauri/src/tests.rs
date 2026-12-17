@@ -85,6 +85,9 @@ pub(crate) fn row(path: &Path, id: &str, selectable: bool) -> Leftover {
         lineage_tag: None,
         lineage_source: None,
         lineage_detail: None,
+        title: None,
+        subtitle: None,
+        extra_paths: Vec::new(),
     }
 }
 

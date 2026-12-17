@@ -30,7 +30,8 @@ const iconPaths = {
   success:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM8 12L11 15L16 9',
   alert:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7V13M12 16.3V16.6',
   check:'M4 12L10 18L20 6',
-  copy:'M8 8H20V21H8ZM4 16V3H16'
+  copy:'M8 8H20V21H8ZM4 16V3H16',
+  link:'M10 14A4 4 0 0 0 15.7 14.3L19 11A4 4 0 0 0 13.3 5.3L12 6.6M14 10A4 4 0 0 0 8.3 9.7L5 13A4 4 0 0 0 10.7 18.7L12 17.4'
 };
 
 function icon(name, size = 17) {

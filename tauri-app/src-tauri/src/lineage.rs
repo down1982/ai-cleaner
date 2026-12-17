@@ -32,7 +32,7 @@ pub struct OriginIndex {
     by_full_hash: HashMap<[u8; 32], SourceSession>,
     by_session_id: HashMap<String, SourceSession>,
     by_prefix_hash: HashMap<[u8; 32], SourceSession>,
-    shared_skills: HashMap<String, [u8; 32]>,
+    shared_skills: HashMap<String, Vec<(PathBuf, [u8; 32], &'static str)>>,
     installed_profiles: BTreeSet<String>,
 }
 
@@ -45,8 +45,8 @@ impl OriginIndex {
             (home.join(".claude").join("projects"), "Claude Code", "claude"),
         ];
         let skill_roots = [
-            home.join(".agents").join("skills"),
-            home.join(".codex").join("skills"),
+            (home.join(".agents").join("skills"), "共享技能 (~/.agents/skills)"),
+            (home.join(".codex").join("skills"), "Codex 技能 (~/.codex/skills)"),
         ];
         Self::from_roots(installed_profiles, &session_sources, &skill_roots)
     }
@@ -55,7 +55,7 @@ impl OriginIndex {
     pub fn from_roots(
         installed_profiles: &BTreeSet<String>,
         session_sources: &[(PathBuf, &'static str, &'static str)],
-        skill_roots: &[PathBuf],
+        skill_roots: &[(PathBuf, &'static str)],
     ) -> Self {
         let mut index = Self {
             by_full_hash: HashMap::new(),
@@ -68,8 +68,8 @@ impl OriginIndex {
         for (root, provider, profile) in session_sources {
             index.index_session_root(root, provider, profile);
         }
-        for root in skill_roots {
-            index.index_skill_root(root);
+        for (root, label) in skill_roots {
+            index.index_skill_root(root, label);
         }
         index
     }
@@ -127,7 +127,7 @@ impl OriginIndex {
         }
     }
 
-    fn index_skill_root(&mut self, root: &Path) {
+    fn index_skill_root(&mut self, root: &Path, label: &'static str) {
         let Ok(entries) = fs::read_dir(root) else {
             return;
         };
@@ -146,7 +146,8 @@ impl OriginIndex {
             if let Some(hash) = hash_small_file(&skill_md) {
                 self.shared_skills
                     .entry(name.to_ascii_lowercase())
-                    .or_insert(hash);
+                    .or_default()
+                    .push((dir.clone(), hash, label));
             }
         }
     }
@@ -178,6 +179,23 @@ impl OriginIndex {
                     }
                     continue;
                 }
+            }
+
+            // 1b. Symlinks (shortcuts) and directories that contain symlinks
+            let scan_children = matches!(item.category.as_deref(), Some("skill" | "session"));
+            if let Some((target_summary, count, top_level)) = detect_symlinks(path, scan_children) {
+                item.lineage_tag = Some("symlink".into());
+                item.lineage_source = Some(format!("→ {target_summary}"));
+                item.lineage_detail = Some(if top_level {
+                    format!("软链接 → {target_summary}（不占空间，清理只解绑链接，不删除源文件）")
+                } else {
+                    format!("内含 {count} 个软链（指向 {target_summary}）；清理仅解绑链接，不影响目标目录")
+                });
+                if top_level {
+                    item.size = 0;
+                }
+                item.default_selected = false;
+                continue;
             }
 
             // 2. Copied / modified session files across tools
@@ -227,25 +245,28 @@ impl OriginIndex {
                 }
             }
 
-            // 3. Shared skill copies inside non-shared agent directories
+            // 3. Skill copies of the same skill living in another tool's directory
             if item.kind == "dir"
                 && item.category.as_deref() == Some("skill")
                 && !item.path.starts_with(&agents_skills_prefix)
             {
                 let skill_md = path.join("SKILL.md");
-                if let Some(local_hash) = hash_small_file(&skill_md) {
-                    if let Some(shared_hash) = self.shared_skills.get(&name_lower) {
+                if let (Some(local_hash), Some(sources)) =
+                    (hash_small_file(&skill_md), self.shared_skills.get(&name_lower))
+                {
+                    if let Some((_, shared_hash, label)) =
+                        sources.iter().find(|(dir, _, _)| dir.as_path() != path)
+                    {
                         if local_hash == *shared_hash {
                             item.lineage_tag = Some("copied".into());
-                            item.lineage_source = Some("共享技能 (~/.agents/skills)".into());
+                            item.lineage_source = Some((*label).into());
                             item.lineage_detail =
-                                Some("与共享技能库 ~/.agents/skills 内容完全一致的副本".into());
+                                Some(format!("与 {label} 内容完全一致的副本"));
                         } else {
                             item.lineage_tag = Some("copied_modified".into());
-                            item.lineage_source = Some("共享技能 (~/.agents/skills)".into());
-                            item.lineage_detail = Some(
-                                "衍生自共享技能库 ~/.agents/skills，拷贝后本机副本内容已修改".into(),
-                            );
+                            item.lineage_source = Some((*label).into());
+                            item.lineage_detail =
+                                Some(format!("衍生自 {label}，拷贝后本机副本内容已修改"));
                         }
                         item.default_selected = false;
                         continue;
@@ -271,6 +292,70 @@ impl OriginIndex {
             }
         }
     }
+}
+
+fn short_home(path: &Path) -> String {
+    let home = home_dir();
+    match path.strip_prefix(&home) {
+        Ok(rest) => format!("~/{}", rest.to_string_lossy()),
+        Err(_) => path.to_string_lossy().into_owned(),
+    }
+}
+
+fn resolve_link(link: &Path, target: PathBuf) -> PathBuf {
+    let abs = if target.is_absolute() {
+        target
+    } else {
+        link.parent().unwrap_or(Path::new("/")).join(target)
+    };
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Returns (target summary, symlink count, is_top_level_symlink).
+fn detect_symlinks(path: &Path, scan_children: bool) -> Option<(String, usize, bool)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        let target = resolve_link(path, fs::read_link(path).ok()?);
+        return Some((short_home(&target), 1, true));
+    }
+    if !scan_children || !meta.is_dir() {
+        return None;
+    }
+    let mut targets = BTreeSet::new();
+    let mut count = 0usize;
+    for entry in fs::read_dir(path).ok()?.flatten() {
+        let child = entry.path();
+        let Ok(m) = fs::symlink_metadata(&child) else {
+            continue;
+        };
+        if !m.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(raw) = fs::read_link(&child) else {
+            continue;
+        };
+        let target = resolve_link(&child, raw);
+        if target.starts_with(path) {
+            continue;
+        }
+        count += 1;
+        let shown = target.parent().map(Path::to_path_buf).unwrap_or(target);
+        targets.insert(short_home(&shown));
+    }
+    if count == 0 {
+        return None;
+    }
+    Some((targets.into_iter().collect::<Vec<_>>().join("、"), count, false))
 }
 
 fn detect_orphan_injector(name_lower: &str) -> Option<(&'static str, &'static str)> {
@@ -463,7 +548,7 @@ mod tests {
         let index = OriginIndex::from_roots(
             &installed,
             &[(codex_sessions, "Codex", "codex")],
-            &[shared_skills],
+            &[(shared_skills, "共享技能 (~/.agents/skills)")],
         );
 
         let mut r_copied = row(&copied_file, "i0", true);
@@ -520,5 +605,48 @@ mod tests {
 
         assert_eq!(items[5].lineage_tag.as_deref(), Some("copied"));
         assert_eq!(items[5].lineage_source.as_deref(), Some("Codex"));
+    }
+
+    #[test]
+    fn symlinks_are_tagged_and_skills_never_match_themselves() {
+        let fixture = Fixture::new();
+        let skills = fixture.path.join("codex-skills");
+        fs::create_dir_all(skills.join("gdoc/scripts")).unwrap();
+        fs::write(skills.join("gdoc/SKILL.md"), b"gdoc").unwrap();
+        fs::create_dir_all(skills.join("docmost")).unwrap();
+        fs::write(skills.join("docmost/SKILL.md"), b"docmost").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../gdoc/scripts", skills.join("docmost/scripts")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(skills.join("gdoc"), fixture.path.join("shortcut")).unwrap();
+
+        let index = OriginIndex::from_roots(
+            &BTreeSet::new(),
+            &[],
+            &[(skills.clone(), "Codex 技能 (~/.codex/skills)")],
+        );
+        let mut gdoc = row(&skills.join("gdoc"), "g", true);
+        gdoc.name_part = "gdoc".into();
+        gdoc.category = Some("skill".into());
+        let mut docmost = row(&skills.join("docmost"), "d", true);
+        docmost.name_part = "docmost".into();
+        docmost.category = Some("skill".into());
+        let mut items = vec![gdoc, docmost];
+        #[cfg(unix)]
+        {
+            let mut link = row(&fixture.path.join("shortcut"), "s", true);
+            link.kind = "link".into();
+            link.name_part = "shortcut".into();
+            link.category = Some("skill".into());
+            items.push(link);
+        }
+        index.annotate(Some("codex"), &mut items);
+        assert_eq!(items[0].lineage_tag, None);
+        #[cfg(unix)]
+        {
+            assert_eq!(items[1].lineage_tag.as_deref(), Some("symlink"));
+            assert_eq!(items[2].lineage_tag.as_deref(), Some("symlink"));
+            assert_eq!(items[2].size, 0);
+        }
     }
 }

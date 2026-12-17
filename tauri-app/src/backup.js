@@ -6,7 +6,7 @@ const IN_APP_TABS = [
   ['runtime', '运行时'],
   ['session', '会话'],
   ['skill', '技能插件'],
-  ['lineage', '拷贝/残留'],
+  ['config', '配置'],
 ];
 
 async function showPreview(app, backupOnly, afterUninstall=false) {
@@ -19,7 +19,7 @@ async function showPreview(app, backupOnly, afterUninstall=false) {
       inApp ? invoke('scan_in_app',{appId:app.id}) :
         invoke('scan_leftovers',{appId:app.id}));
     const selected=new Set(result.items.filter(item=>item.selectable&&item.defaultSelected).map(item=>item.id));
-    ui.preview={app,result,selected,afterUninstall,catFilter:'all',skipBackupForCaches:false,focusedItemId:null};
+    ui.preview={app,result,selected,afterUninstall,catFilter:'all',originOnly:false,skipBackupForCaches:false,focusedItemId:null};
     renderPreview();
     go('preview');
     $('#cancel-preview').focus();
@@ -36,23 +36,23 @@ function itemDisposition(item) {
   if (!item.backup) return result.backupOnly ? '不备份' : '仅查看';
   if (result.backupOnly) return '备份';
   if (!selected.has(item.id)) return '保留';
+  if (item.actionKind==='unlink_symlink') return '解绑链接';
   if (result.inApp && skipBackupForCaches && (item.category==='cache' || item.category==='runtime')) {
     return '直接清理';
   }
   return '备份后清理';
 }
 function matchesFilter(item, tab) {
-  if (tab==='all') return true;
-  if (tab==='lineage') return Boolean(item.lineageTag);
-  return item.category===tab;
+  return tab==='all' || item.category===tab;
 }
 function visibleItems() {
-  const {result,catFilter}=ui.preview;
-  return result.inApp ? result.items.filter(i=>matchesFilter(i,catFilter)) : result.items;
+  const {result,catFilter,originOnly}=ui.preview;
+  return result.inApp ? result.items.filter(i=>matchesFilter(i,catFilter)&&(!originOnly||Boolean(i.lineageTag))) : result.items;
 }
 function lineagePill(item) {
   if (!item.lineageTag) return '';
   const tip=display(item.lineageDetail || item.lineageSource || '');
+  if (item.lineageTag==='symlink') return '<span class="lineage-pill symlink" title="'+tip+'">软链</span>';
   if (item.lineageTag==='copied') return '<span class="lineage-pill copied" title="'+tip+'">拷贝</span>';
   if (item.lineageTag==='copied_modified') return '<span class="lineage-pill modified" title="'+tip+'">已改</span>';
   if (item.lineageTag==='orphan_residue') return '<span class="lineage-pill orphan" title="'+tip+'">残留</span>';
@@ -60,25 +60,36 @@ function lineagePill(item) {
 }
 function renderPreviewFilters() {
   const box=$('#preview-filters');
-  const {result,catFilter}=ui.preview;
+  const p=ui.preview;
+  const {result}=p;
   if (!result.inApp) {
     box.hidden=true;
     box.innerHTML='';
     return;
   }
-  const html=IN_APP_TABS.map(([id,label])=>{
+  const inTab=i=>matchesFilter(i,p.catFilter);
+  const originCount=result.items.filter(i=>inTab(i)&&i.lineageTag).length;
+  if (!originCount) p.originOnly=false;
+  const tabs=IN_APP_TABS.map(([id,label])=>{
     const cnt=id==='all'?result.items.length:result.items.filter(i=>matchesFilter(i,id)).length;
     if (id!=='all' && !cnt) return '';
-    return '<button type="button" data-pfilter="'+id+'" aria-pressed="'+(catFilter===id)+'">'+label+' '+count(cnt)+'</button>';
+    return '<button type="button" data-pfilter="'+id+'" aria-pressed="'+(p.catFilter===id)+'">'+label+' '+count(cnt)+'</button>';
   }).join('');
+  const origin=originCount ? '<span class="spacer"></span><button type="button" class="origin-toggle" data-origin-toggle aria-pressed="'+
+    p.originOnly+'" title="只显示软链、拷贝副本或已卸载应用的残留">仅看拷贝/软链/残留 '+count(originCount)+'</button>' : '';
   box.hidden=false;
-  box.innerHTML=html;
+  box.innerHTML=tabs+origin;
   for (const btn of $$('button[data-pfilter]',box)) {
     btn.onclick=()=>{
-      ui.preview.catFilter=btn.dataset.pfilter;
+      p.catFilter=btn.dataset.pfilter;
       renderPreview();
     };
   }
+  const toggle=$('[data-origin-toggle]',box);
+  if (toggle) toggle.onclick=()=>{
+    p.originOnly=!p.originOnly;
+    renderPreview();
+  };
 }
 function renderPreview() {
   const {app,result:r,selected,afterUninstall,skipBackupForCaches,focusedItemId}=ui.preview;
@@ -97,6 +108,7 @@ function renderPreview() {
   $('#preview-info').hidden=!r.notice;
   $('#preview-info').textContent=r.notice || '';
   renderPreviewFilters();
+  $('#files-col-main').textContent=inApp?'项目':'文件路径';
   $('#select-all').hidden=!cleanup;
   $('#select-all').disabled=!cleanup;
   $('#file-rows').innerHTML=shown.map((item)=>{
@@ -106,10 +118,17 @@ function renderPreview() {
       i+'" '+(selected.has(item.id)?'checked ':'')+(!item.selectable?'disabled':'')+'>';
     const unknown=item.kind!=='file'&&!item.backup;
     const rowCls=(muted?'readonly':'')+(focusedItemId===item.id?' row-focused':'');
-    return '<tr class="'+rowCls+'" data-item-row="'+i+'"><td class="center">'+check+'</td>'+
-      '<td><div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+lineagePill(item)+'</div></td>'+
+    const rich=inApp&&item.title;
+    const iconName=item.kind==='link'||item.lineageTag==='symlink'?'link':item.kind==='file'?'file':'folder';
+    const nameCell=rich
+      ? '<div class="name-cell rich-cell">'+icon(iconName,16)+'<div class="item-main"><div class="item-title-row"><span class="item-title clip" title="'+display(item.title)+'">'+
+        display(item.title)+'</span>'+lineagePill(item)+'</div><div class="item-sub clip" title="'+display(item.subtitle||'')+'">'+display(item.subtitle||'')+'</div></div></div>'
+      : '<div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+lineagePill(item)+'</div>';
+    const sizeText=unknown?'—':item.kind==='link'?'0 B':bytes(item.size);
+    return '<tr class="'+rowCls+(rich?' rich-row':'')+'" data-item-row="'+i+'"><td class="center">'+check+'</td>'+
+      '<td>'+nameCell+'</td>'+
       '<td>'+display(item.kind==='link'?'目录链接':item.owner)+'</td><td class="num">'+(unknown?'—':count(item.fileCount))+
-      '</td><td class="num">'+(unknown?'—':bytes(item.size))+'</td><td data-action="'+i+'">'+itemDisposition(item)+'</td></tr>';
+      '</td><td class="num">'+sizeText+'</td><td data-action="'+i+'">'+itemDisposition(item)+'</td></tr>';
   }).join('');
   $('#no-files').hidden=Boolean(shown.length);
   $('#archive').hidden=!r.planId;
@@ -153,6 +172,8 @@ function refreshSelection() {
   let note='';
   if (focused?.lineageDetail) {
     note='<b>'+display(focused.lineageSource || '来源')+'</b>：'+display(focused.lineageDetail);
+  } else if (focused && r.inApp) {
+    note='<span class="select">'+display(focused.path)+'</span>';
   } else if (r.backupOnly) {
     note='写入 ZIP 后，逐个校验文件内容。';
   } else if (r.planId) {

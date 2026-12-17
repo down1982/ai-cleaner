@@ -242,7 +242,15 @@ textarea {display:block;width:100%;margin:8px 0;font-size:12px;line-height:18px;
 .lineage-pill {display:inline-flex;align-items:center;flex:none;padding:1px 6px;border-radius:999px;font-size:11px;line-height:15px;font-weight:500;letter-spacing:.01em}
 .lineage-pill.copied {background:#eef3f9;color:#2c5685;border:1px solid #c9d8eb}
 .lineage-pill.modified {background:#fdf5e6;color:#8a5210;border:1px solid #ebd1a0}
+.lineage-pill.symlink {background:#eef1f6;color:#3d4f66;border:1px solid #cad3df}
 .lineage-pill.orphan {background:#fdf0ee;color:#a53226;border:1px solid #ecc4bf}
+.preview-filters .origin-toggle {margin-left:auto;font-size:12px}
+.rich-cell {gap:9px}
+.item-main {min-width:0;flex:1}
+.item-title-row {display:flex;align-items:center;gap:6px;min-width:0}
+.item-title {font-size:13px;font-weight:500;color:var(--text)}
+.item-sub {font-size:11.5px;line-height:16px;color:var(--muted)}
+.file-list tr.rich-row td {height:46px;padding-block:4px}
 .inapp-cache-opt {display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
 .inapp-cache-opt input {margin:0;accent-color:var(--accent)}
 #file-rows tr {cursor:pointer}

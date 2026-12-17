@@ -134,6 +134,7 @@ fn cmd_scan_in_app(query: &str) -> Result<(), String> {
             Some("copied") => "[拷贝]",
             Some("copied_modified") => "[已改]",
             Some("orphan_residue") => "[残留]",
+            Some("symlink") => "[软链]",
             _ => "      ",
         };
         let mark = if item.default_selected { "*" } else { " " };
@@ -145,7 +146,11 @@ fn cmd_scan_in_app(query: &str) -> Result<(), String> {
         println!(
             "  [{mark}] {:<18} {} {:>5} 文件 {:>10} B | {}{}{}",
             cat, tag, item.file_count, item.size, item.owner, src,
-            format!(" | {}", item.path)
+            match (&item.title, &item.subtitle) {
+                (Some(t), Some(sub)) => format!(" | {t} ({sub}) | {}", item.path),
+                (Some(t), None) => format!(" | {t} | {}", item.path),
+                _ => format!(" | {}", item.path),
+            }
         );
     }
     Ok(())

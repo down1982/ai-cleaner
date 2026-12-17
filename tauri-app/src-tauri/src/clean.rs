@@ -678,13 +678,33 @@ impl Plan {
                     });
                 }
                 _ => {
-                    let walk = snapshot_multi_target(
+                    let mut walk = snapshot_multi_target(
                         &path,
                         bucket,
                         &item.owner,
                         &category,
                         &mut used_entries,
                     )?;
+                    for extra in &item.extra_paths {
+                        let extra_path = PathBuf::from(extra);
+                        if fs::symlink_metadata(&extra_path).is_err() {
+                            continue;
+                        }
+                        let more = snapshot_multi_target(
+                            &extra_path,
+                            bucket,
+                            &item.owner,
+                            &category,
+                            &mut used_entries,
+                        )?;
+                        walk.files.extend(more.files);
+                        walk.internal_symlinks.extend(more.internal_symlinks);
+                        walk.ephemeral_specials.extend(more.ephemeral_specials);
+                        walk.cleanup_dirs.extend(more.cleanup_dirs);
+                    }
+                    walk.files.sort_by(|a, b| a.entry.cmp(&b.entry));
+                    walk.cleanup_dirs
+                        .sort_by(|a, b| b.components().count().cmp(&a.components().count()));
                     let total_objects = walk.files.len()
                         + walk.internal_symlinks.len()
                         + walk.ephemeral_specials.len()
