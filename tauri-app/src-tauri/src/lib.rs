@@ -391,6 +391,7 @@ fn discard_preview(plan_id: u64, state: State<'_, Arc<Backend>>) -> Result<(), S
 }
 
 #[tauri::command(async)]
+#[cfg_attr(all(not(windows), not(target_os = "macos")), allow(unreachable_code))]
 fn run_uninstall(
     app_id: String,
     action_token: String,

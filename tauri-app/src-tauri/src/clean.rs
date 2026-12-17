@@ -1535,7 +1535,7 @@ fn mark_deleted(handle: &mut File) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: [u8; 32]) -> io::Result<()> {
     let mut handle = open_snapshot(snap, false, false)?;
     let mut raw = Vec::new();
@@ -1545,13 +1545,7 @@ fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: 
     }
     drop(handle);
     let text = String::from_utf8(raw).map_err(|_| invalid("配置文件不是有效 UTF-8 文本。"))?;
-    #[cfg(target_os = "macos")]
     let patched = crate::macos::patch::apply_patch(patch_id, &text).map_err(invalid)?;
-    #[cfg(not(target_os = "macos"))]
-    let patched = {
-        let _ = (patch_id, text);
-        return Err(invalid("当前系统不支持配置文件修补。"));
-    };
     let parent = path
         .parent()
         .ok_or_else(|| invalid("无法确定配置文件父目录。"))?;
@@ -1572,6 +1566,11 @@ fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: 
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn apply_surgical_patch(_path: &Path, _patch_id: &str, _snap: &Snapshot, _expected: [u8; 32]) -> io::Result<()> {
+    Err(invalid("当前系统不支持配置文件修补。"))
 }
 
 #[cfg(windows)]
