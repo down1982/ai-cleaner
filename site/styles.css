@@ -1,26 +1,26 @@
 :root {
-  color-scheme: light;
-  --chrome: #f4f3ef;
-  --surface: #ffffff;
-  --surface-soft: #fbfaf8;
-  --border: #d8d6d0;
-  --border-strong: #bcc1c7;
-  --ink: #203d61;
-  --ink-hover: #294e77;
-  --accent: #1c578a;
-  --hover: #edf3f8;
-  --focus: #28689f;
-  --text: #1b2430;
-  --muted: #59636f;
-  --ok: #215d4e;
-  --ok-bg: #eef7f4;
-  --ok-border: #badbd0;
-  --danger: #ad3025;
-  --danger-bg: #fdf1f0;
-  --danger-border: #efc7c3;
-  --warn: #8c5210;
-  --warn-bg: #fff8ea;
-  --warn-border: #ebd7aa;
+  color-scheme: dark;
+  --chrome: #0e1014;
+  --surface: #161920;
+  --surface-soft: #12151b;
+  --border: #252a34;
+  --border-strong: #343c4a;
+  --ink: #eceff4;
+  --ink-hover: #ffffff;
+  --accent: #9d8cff;
+  --hover: #212633;
+  --focus: #8e79ff;
+  --text: #e3e7ee;
+  --muted: #969eab;
+  --ok: #45d1a3;
+  --ok-bg: rgba(60, 201, 155, 0.12);
+  --ok-border: rgba(60, 201, 155, 0.32);
+  --danger: #ff7058;
+  --danger-bg: rgba(255, 90, 60, 0.13);
+  --danger-border: rgba(255, 90, 60, 0.34);
+  --warn: #f5a962;
+  --warn-bg: rgba(245, 169, 98, 0.13);
+  --warn-border: rgba(245, 169, 98, 0.34);
   --mono: "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --radius: 8px;
@@ -73,7 +73,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(244, 243, 239, 0.94);
+  background: rgba(14, 16, 20, 0.88);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
 }
@@ -217,7 +217,7 @@ button {
 .picker-os:focus {
   outline: none;
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(40, 104, 159, 0.14);
+  box-shadow: 0 0 0 2px rgba(142, 121, 255, 0.22);
 }
 
 /* Quiet App Summary Bar */
@@ -290,8 +290,8 @@ button {
 .custom-panel {
   padding: 10px 12px;
   border-radius: var(--radius);
-  background: #f8fbfe;
-  border: 1px solid #c2d4e6;
+  background: #141824;
+  border: 1px solid #2f3852;
 }
 
 .custom-grid {
@@ -312,7 +312,7 @@ button {
   padding: 5px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
-  background: #fff;
+  background: #0e1014;
   color: var(--text);
   font-size: 12.5px;
 }
@@ -360,10 +360,10 @@ button {
 }
 
 .seg-btn.active {
-  background: var(--surface);
-  color: var(--ink);
+  background: #232836;
+  color: #eceff4;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(24, 37, 54, 0.1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .prompt-meta {
@@ -393,7 +393,7 @@ button {
 .toggle-item input[type="checkbox"] {
   width: 14px;
   height: 14px;
-  accent-color: var(--ink);
+  accent-color: #8e79ff;
   margin: 0;
 }
 
@@ -404,13 +404,13 @@ button {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fbfbfa;
+  background: #0c0e13;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #1f2937;
+  color: #dce2ec;
 }
 
 .cta-row {
@@ -423,15 +423,15 @@ button {
 .btn-primary {
   padding: 8px 16px;
   border-radius: 6px;
-  border: 1px solid #152f51;
-  background: var(--ink);
-  color: #fff;
+  border: 1px solid #eceff4;
+  background: #eceff4;
+  color: #0e1014;
   font-weight: 600;
   font-size: 13px;
 }
 
 .btn-primary:hover {
-  background: var(--ink-hover);
+  background: #ffffff;
 }
 
 .btn-secondary {
@@ -506,8 +506,8 @@ button {
 }
 
 .mono-strip.dark {
-  background: #1b2430;
-  border-color: #1b2430;
+  background: #0a0c10;
+  border-color: var(--border);
   color: #e6edf3;
 }
 
@@ -602,7 +602,8 @@ button {
 .info-list code {
   font-family: var(--mono);
   font-size: 11.2px;
-  background: #edf0f4;
+  background: #1f2430;
+  color: #dce2ec;
   padding: 1px 4px;
   border-radius: 3px;
   word-break: break-all;
@@ -648,11 +649,11 @@ button {
   z-index: 50;
   padding: 8px 14px;
   border-radius: 6px;
-  background: var(--ink);
-  color: #fff;
+  background: #eceff4;
+  color: #0e1014;
   font-size: 12.5px;
   font-weight: 500;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
 
 @media (max-width: 700px) {
