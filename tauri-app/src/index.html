@@ -15,7 +15,7 @@
   <main id="view-list">
     <div class="toolbar" role="toolbar" aria-label="软件操作">
       <button id="btn-uninstall" disabled><span data-icon="remove"></span>卸载…</button>
-      <button id="btn-scan" disabled><span data-icon="scan"></span>预览残留</button>
+      <button id="btn-scan" disabled title="查看并按需清理应用内缓存、运行时、会话与拷贝副本"><span data-icon="scan"></span>应用内清理…</button>
       <span class="divider"></span>
       <button id="btn-backup" disabled><span data-icon="backup"></span>备份会话…</button>
       <button id="btn-history"><span data-icon="history"></span>备份记录</button>
@@ -75,6 +75,7 @@
     </div>
     <div id="preview-subtitle"></div>
     <div id="preview-info" role="status" hidden></div>
+    <div id="preview-filters" class="preview-filters" role="group" aria-label="按资产类型筛选" hidden></div>
     <div class="table-wrap file-list">
       <table id="files" aria-label="会话、配置与其他文件">
         <colgroup><col class="check"><col><col style="width:12%"><col class="count"><col class="size"><col class="disposition"></colgroup>

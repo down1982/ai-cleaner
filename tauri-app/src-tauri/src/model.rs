@@ -134,6 +134,12 @@ pub struct Leftover {
     pub archive_bucket: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_detail: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -141,6 +147,8 @@ pub struct Leftover {
 pub struct ScanResult {
     pub plan_id: u64,
     pub backup_only: bool,
+    #[serde(default)]
+    pub in_app: bool,
     pub notice: Option<String>,
     pub app_name: String,
     pub ai_supported: bool,
@@ -156,6 +164,8 @@ pub struct ScanResult {
 pub struct CleanRequest {
     pub plan_id: u64,
     pub item_ids: Vec<String>,
+    #[serde(default)]
+    pub skip_backup_for_caches: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]

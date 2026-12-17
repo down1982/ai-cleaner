@@ -235,6 +235,18 @@ legend {padding:0}
 #rule-detail {color:var(--ink)}
 textarea {display:block;width:100%;margin:8px 0;font-size:12px;line-height:18px;resize:none}
 .loading svg {animation:turn 1.2s linear infinite}
+.preview-filters {display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:2px 0 6px}
+.preview-filters button {padding:3px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--muted)}
+.preview-filters button:hover {color:var(--text);border-color:var(--border-strong)}
+.preview-filters button[aria-pressed=true] {background:var(--hover);color:var(--ink);border-color:var(--accent);font-weight:600}
+.lineage-pill {display:inline-flex;align-items:center;flex:none;padding:1px 6px;border-radius:999px;font-size:11px;line-height:15px;font-weight:500;letter-spacing:.01em}
+.lineage-pill.copied {background:#eef3f9;color:#2c5685;border:1px solid #c9d8eb}
+.lineage-pill.modified {background:#fdf5e6;color:#8a5210;border:1px solid #ebd1a0}
+.lineage-pill.orphan {background:#fdf0ee;color:#a53226;border:1px solid #ecc4bf}
+.inapp-cache-opt {display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+.inapp-cache-opt input {margin:0;accent-color:var(--accent)}
+#file-rows tr {cursor:pointer}
+#file-rows tr.row-focused td {background:var(--hover)}
 @keyframes turn {to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce) {.loading svg {animation:none}}
 @media (max-width:1000px) {

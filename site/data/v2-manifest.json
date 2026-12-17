@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "revision": 1,
-  "generatedAt": "2026-12-17T01:41:53.550Z",
-  "sha256": "627b17d844553483cbbe3c965eb3e89e9870861f92c7227cc2fcecd1f0072e8c",
-  "bytes": 71793,
-  "appCount": 23,
+  "generatedAt": "2026-12-17T01:57:31.419Z",
+  "sha256": "1ee449fa211eaf0b4331c7805f4ca2943ac6997e143d2483ff475a96416280e2",
+  "bytes": 94396,
+  "appCount": 39,
   "latestPath": "latest.json"
 }

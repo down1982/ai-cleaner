@@ -191,7 +191,210 @@ impl Catalog {
                 Install::Other => false,
             })
             .map(|profile| profile.id.as_str())
+            .or_else(|| identify_heuristic(app))
     }
+}
+
+const EXCLUDED_NON_AI_IDS: &[&str] = &[
+    "com.eyelocal.aicleaner",
+    "com.google.chrome",
+    "com.microsoft.edgemac",
+    "md.obsidian",
+    "com.tiylabs.plume",
+    "com.depthpicture.pixpin",
+    "com.liguangming.shadowrocket",
+    "com.interceptsuite.proxybridge",
+];
+
+const EXCLUDED_NON_AI_PREFIXES: &[&str] = &[
+    "com.apple.",
+    "com.docker.",
+    "com.jetbrains.",
+    "com.adobe.",
+    "com.tencent.xinwechat",
+    "com.tencent.meeting",
+    "com.baidu.",
+    "com.kingsoft.",
+    "com.epicgames.",
+    "com.unity3d.",
+    "org.godotengine.",
+    "com.obsproject.",
+    "io.tailscale.",
+    "com.youqu.todesk.",
+    "com.netease.",
+    "com.lemon.",
+    "io.github.clash-verge-rev.",
+    "org.jkiss.dbeaver.",
+    "com.panabit.",
+    "ely.zacharyzhang.",
+];
+
+const AI_BUNDLE_SEGMENTS: &[&str] = &[
+    "ai",
+    "llm",
+    "gpt",
+    "chatgpt",
+    "claude",
+    "codex",
+    "copilot",
+    "ollama",
+    "mcp",
+    "agent",
+    "agents",
+    "aibot",
+    "openbot",
+    "kiro",
+    "kirocrew",
+    "hermes",
+    "dsbot",
+    "openmausbot",
+    "lmstudio",
+    "anythingllm",
+    "deepseek",
+    "kimi",
+    "qwen",
+    "perplexity",
+    "mistral",
+];
+
+const AI_NAME_TOKENS: &[&str] = &[
+    "ai",
+    "llm",
+    "gpt",
+    "chatgpt",
+    "claude",
+    "codex",
+    "copilot",
+    "ollama",
+    "mcp",
+    "agent",
+    "agents",
+    "bot",
+    "deepseek",
+    "kimi",
+    "qwen",
+    "perplexity",
+    "hermes",
+    "kiro",
+];
+
+const AI_PUBLISHERS: &[&str] = &[
+    "openai",
+    "anthropic",
+    "nous research",
+    "perplexity",
+    "moonshot",
+    "deepseek",
+    "anysphere",
+    "codeium",
+    "stably ai",
+    "synthetify labs",
+    "mistral ai",
+    "element labs",
+    "mintplex labs",
+];
+
+fn split_app_tokens(input: &str) -> Vec<String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+
+    for (idx, &ch) in chars.iter().enumerate() {
+        if !ch.is_alphanumeric() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current).to_lowercase());
+            }
+            continue;
+        }
+        if !current.is_empty() && ch.is_ascii_uppercase() {
+            let prev = chars[idx - 1];
+            let next_is_lower = chars.get(idx + 1).is_some_and(|c| c.is_ascii_lowercase());
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_is_lower)
+            {
+                tokens.push(std::mem::take(&mut current).to_lowercase());
+            }
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        tokens.push(current.to_lowercase());
+    }
+    tokens
+}
+
+fn is_excluded_non_ai(app_id: &str, bundle_id: Option<&str>, name_lower: &str) -> bool {
+    if name_lower == "ai cleaner" || app_id.contains("com.eyelocal.aicleaner") {
+        return true;
+    }
+    if let Some(bid) = bundle_id {
+        if EXCLUDED_NON_AI_IDS.contains(&bid)
+            || EXCLUDED_NON_AI_PREFIXES
+                .iter()
+                .any(|prefix| bid.starts_with(prefix))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn identify_heuristic(app: &AppEntry) -> Option<&'static str> {
+    let bid_lower = match &app.install {
+        Install::MacApp { bundle_id, .. } => Some(bundle_id.to_ascii_lowercase()),
+        _ => None,
+    };
+    let name_lower = app.name.trim().to_ascii_lowercase();
+    let id_lower = app.id.trim().to_ascii_lowercase();
+
+    if is_excluded_non_ai(&id_lower, bid_lower.as_deref(), &name_lower) {
+        return None;
+    }
+
+    if let Some(bid) = bid_lower.as_deref() {
+        if bid.starts_with("ai.") {
+            return Some("detected-ai");
+        }
+        for seg in bid.split('.') {
+            if AI_BUNDLE_SEGMENTS.contains(&seg) {
+                return Some("detected-ai");
+            }
+            if seg.len() >= 5
+                && seg.ends_with("bot")
+                && !matches!(seg, "robot" | "reboot" | "about")
+            {
+                return Some("detected-ai");
+            }
+        }
+    }
+
+    let tokens = split_app_tokens(&app.name);
+    if tokens.iter().any(|tok| AI_NAME_TOKENS.contains(&tok.as_str())) {
+        return Some("detected-ai");
+    }
+
+    let compact: String = app
+        .name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if matches!(
+        compact.as_str(),
+        "deepseek" | "kirocrew" | "openbot" | "openmausbot" | "lmstudio" | "anythingllm"
+    ) {
+        return Some("detected-ai");
+    }
+
+    let publisher_lower = app.publisher.trim().to_ascii_lowercase();
+    if !publisher_lower.is_empty()
+        && AI_PUBLISHERS.iter().any(|p| publisher_lower.contains(p))
+    {
+        return Some("detected-ai");
+    }
+
+    None
 }
 
 #[cfg(test)]
@@ -654,6 +857,11 @@ mod tests {
             ("com.tencent.workbuddy.mac", "WorkBuddy", "workbuddy"),
             ("com.t3tools.t3code", "T3 Code (Nightly)", "t3-code"),
             ("com.javis.tokenmonitor", "Token Monitor", "token-monitor"),
+            ("app.openbot.desktop", "OpenBot", "openbot"),
+            ("com.amazon.kiro.crew", "Kiro Crew", "kirocrew"),
+            ("com.nousresearch.hermes.setup", "Hermes", "hermes"),
+            ("com.openmausbot.app", "OpenMausBot", "openmausbot"),
+            ("io.github.fei2411.dsbot", "DS Bot", "ds-bot"),
         ];
         for (bundle_id, name, expected_profile) in cases {
             let entry = AppEntry {
@@ -683,6 +891,70 @@ mod tests {
                 catalog.identify(&entry),
                 Some(expected_profile),
                 "bundle_id {bundle_id} should match {expected_profile}"
+            );
+        }
+    }
+
+    #[test]
+    fn heuristic_identifies_unknown_ai_apps_without_false_positives() {
+        let catalog = Catalog::baseline();
+        let make_mac = |bid: &str, name: &str, pub_name: &str| AppEntry {
+            id: format!("macapp|{bid}"),
+            name: name.into(),
+            publisher: pub_name.into(),
+            version: "1.0.0".into(),
+            install_date: String::new(),
+            size_kb: 0,
+            install_location: format!("/Applications/{name}.app"),
+            install_type: "macOS 应用 (.app)".into(),
+            uninstall_string: String::new(),
+            icon_source: None,
+            action_token: String::new(),
+            backup_profile: None,
+            ai_profile: None,
+            kind: "app".into(),
+            has_npm: false,
+            can_uninstall: true,
+            install: Install::MacApp {
+                bundle_id: bid.into(),
+                app_path: PathBuf::from(format!("/Applications/{name}.app")),
+            },
+            data_profile: None,
+        };
+
+        for (bid, name, publisher) in [
+            ("com.example.superagent", "SuperAgent", "Example"),
+            ("io.example.foobot", "FooBot", "Example"),
+            ("ai.acme.coder", "Acme Coder", "Acme"),
+            ("dev.my.studio", "MyLLM Studio", "Indie"),
+            ("com.other.unknown", "Assistant", "Mistral AI"),
+        ] {
+            let entry = make_mac(bid, name, publisher);
+            assert_eq!(
+                catalog.identify(&entry),
+                Some("detected-ai"),
+                "expected heuristic match for {bid} / {name}"
+            );
+        }
+
+        for (bid, name, publisher) in [
+            ("com.eyelocal.aicleaner", "AI Cleaner", "eyelocal"),
+            ("com.apple.Safari", "Safari", "Apple"),
+            ("ely.zacharyzhang.office.mail", "ElyMail", "ZacharyZhang"),
+            ("io.tailscale.ipn.macsys", "Tailscale", "Tailscale"),
+            ("com.docker.docker", "Docker", "Docker Inc."),
+            ("com.jetbrains.pycharm", "PyCharm", "JetBrains"),
+            ("md.obsidian", "Obsidian", "Dynalist"),
+            ("com.tencent.xinWeChat", "WeChat", "Tencent"),
+            ("com.tiylabs.plume", "Plume", "TiyLabs"),
+            ("org.godotengine.godot", "Godot", "Godot"),
+            ("com.example.robot", "RobotControl", "Robotics"),
+        ] {
+            let entry = make_mac(bid, name, publisher);
+            assert_eq!(
+                catalog.identify(&entry),
+                None,
+                "unexpected false positive for {bid} / {name}"
             );
         }
     }

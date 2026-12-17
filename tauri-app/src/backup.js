@@ -1,14 +1,25 @@
 'use strict';
 
+const IN_APP_TABS = [
+  ['all', '全部'],
+  ['cache', '缓存日志'],
+  ['runtime', '运行时'],
+  ['session', '会话'],
+  ['skill', '技能插件'],
+  ['lineage', '拷贝/残留'],
+];
+
 async function showPreview(app, backupOnly, afterUninstall=false) {
   if (!app || ui.busy || (ui.view==='list' && !afterUninstall && !canActOn(app))) return;
-  const title=backupOnly?'正在核对备份范围…':'正在扫描残留…';
+  const inApp = !backupOnly && !afterUninstall;
+  const title=backupOnly?'正在核对备份范围…':inApp?'正在盘点应用内资产与会话来源…':'正在扫描残留…';
   try {
     const result=await work(title,'正在检查安装来源和文件状态，尚未写入或删除文件。',()=>
       backupOnly ? invoke('prepare_backup',{appId:app.id,actionToken:app.actionToken}) :
+      inApp ? invoke('scan_in_app',{appId:app.id}) :
         invoke('scan_leftovers',{appId:app.id}));
     const selected=new Set(result.items.filter(item=>item.selectable&&item.defaultSelected).map(item=>item.id));
-    ui.preview={app,result,selected,afterUninstall};
+    ui.preview={app,result,selected,afterUninstall,catFilter:'all',skipBackupForCaches:false,focusedItemId:null};
     renderPreview();
     go('preview');
     $('#cancel-preview').focus();
@@ -16,49 +27,105 @@ async function showPreview(app, backupOnly, afterUninstall=false) {
   } catch(error) {
     if (ui.view!=='list') await returnToList();
     else if (afterUninstall) requestReload();
-    showError(afterUninstall?'卸载已完成，未能预览残留':backupOnly?'未创建备份':'无法预览残留',error,
+    showError(afterUninstall?'卸载已完成，未能预览残留':backupOnly?'未创建备份':inApp?'无法扫描应用内资产':'无法预览残留',error,
       afterUninstall ? ()=>showPreview(app,false,true) : null);
   }
 }
 function itemDisposition(item) {
-  const {result,selected}=ui.preview;
+  const {result,selected,skipBackupForCaches}=ui.preview;
   if (!item.backup) return result.backupOnly ? '不备份' : '仅查看';
   if (result.backupOnly) return '备份';
-  return selected.has(item.id)?'备份后清理':'仅备份';
+  if (!selected.has(item.id)) return '保留';
+  if (result.inApp && skipBackupForCaches && (item.category==='cache' || item.category==='runtime')) {
+    return '直接清理';
+  }
+  return '备份后清理';
+}
+function matchesFilter(item, tab) {
+  if (tab==='all') return true;
+  if (tab==='lineage') return Boolean(item.lineageTag);
+  return item.category===tab;
+}
+function visibleItems() {
+  const {result,catFilter}=ui.preview;
+  return result.inApp ? result.items.filter(i=>matchesFilter(i,catFilter)) : result.items;
+}
+function lineagePill(item) {
+  if (!item.lineageTag) return '';
+  const tip=display(item.lineageDetail || item.lineageSource || '');
+  if (item.lineageTag==='copied') return '<span class="lineage-pill copied" title="'+tip+'">拷贝</span>';
+  if (item.lineageTag==='copied_modified') return '<span class="lineage-pill modified" title="'+tip+'">已改</span>';
+  if (item.lineageTag==='orphan_residue') return '<span class="lineage-pill orphan" title="'+tip+'">残留</span>';
+  return '';
+}
+function renderPreviewFilters() {
+  const box=$('#preview-filters');
+  const {result,catFilter}=ui.preview;
+  if (!result.inApp) {
+    box.hidden=true;
+    box.innerHTML='';
+    return;
+  }
+  const html=IN_APP_TABS.map(([id,label])=>{
+    const cnt=id==='all'?result.items.length:result.items.filter(i=>matchesFilter(i,id)).length;
+    if (id!=='all' && !cnt) return '';
+    return '<button type="button" data-pfilter="'+id+'" aria-pressed="'+(catFilter===id)+'">'+label+' '+count(cnt)+'</button>';
+  }).join('');
+  box.hidden=false;
+  box.innerHTML=html;
+  for (const btn of $$('button[data-pfilter]',box)) {
+    btn.onclick=()=>{
+      ui.preview.catFilter=btn.dataset.pfilter;
+      renderPreview();
+    };
+  }
 }
 function renderPreview() {
-  const {app,result:r,selected,afterUninstall}=ui.preview;
+  const {app,result:r,selected,afterUninstall,skipBackupForCaches,focusedItemId}=ui.preview;
   const only=r.backupOnly;
+  const inApp=Boolean(r.inApp);
   const cleanup=Boolean(r.planId&&!only);
+  const shown=visibleItems();
   const files=r.items.filter(i=>i.backup);
   const total=files.reduce((n,i)=>n+i.fileCount,0);
   const size=files.reduce((n,i)=>n+i.size,0);
-  $('#preview-title').textContent=(only?'备份预览':afterUninstall?'卸载后预览':'残留预览')+'  ·  '+productName(app);
+  $('#preview-title').textContent=(only?'备份预览':inApp?'应用内清理':afterUninstall?'卸载后预览':'残留预览')+'  ·  '+productName(app);
   $('#preview-subtitle').innerHTML=appIcon(app,20)+clipped(fullName(app),'bold')+
     '<span class="secondary-text">'+display(app.installType)+'</span>'+
     (afterUninstall?'<span class="ok">'+icon('check',16)+'已卸载</span>':'')+
-    '<span class="spacer"></span><span>'+(r.planId?'将备份 '+count(total)+' 个文件，合计 '+bytes(size):'共 '+count(r.items.length)+' 项')+'</span>';
+    '<span class="spacer"></span><span>'+(only&&r.planId?'将备份 '+count(total)+' 个文件，合计 '+bytes(size):'共 '+count(r.items.length)+' 项')+'</span>';
   $('#preview-info').hidden=!r.notice;
   $('#preview-info').textContent=r.notice || '';
+  renderPreviewFilters();
   $('#select-all').hidden=!cleanup;
   $('#select-all').disabled=!cleanup;
-  $('#file-rows').innerHTML=r.items.map((item,i)=>{
+  $('#file-rows').innerHTML=shown.map((item)=>{
+    const i=r.items.indexOf(item);
     const muted=!item.backup;
     const check=only?(item.backup?icon('check',16):''):'<input aria-label="选择'+display(item.owner)+'" type="checkbox" data-item="'+
       i+'" '+(selected.has(item.id)?'checked ':'')+(!item.selectable?'disabled':'')+'>';
     const unknown=item.kind!=='file'&&!item.backup;
-    return '<tr class="'+(muted?'readonly':'')+'"><td class="center">'+check+'</td>'+
-      '<td><div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+'</div></td>'+
+    const rowCls=(muted?'readonly':'')+(focusedItemId===item.id?' row-focused':'');
+    return '<tr class="'+rowCls+'" data-item-row="'+i+'"><td class="center">'+check+'</td>'+
+      '<td><div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+lineagePill(item)+'</div></td>'+
       '<td>'+display(item.kind==='link'?'目录链接':item.owner)+'</td><td class="num">'+(unknown?'—':count(item.fileCount))+
       '</td><td class="num">'+(unknown?'—':bytes(item.size))+'</td><td data-action="'+i+'">'+itemDisposition(item)+'</td></tr>';
   }).join('');
-  $('#no-files').hidden=Boolean(r.items.length);
+  $('#no-files').hidden=Boolean(shown.length);
   $('#archive').hidden=!r.planId;
   $('#archive').innerHTML=r.planId ?
     '<div class="archive-line"><span>备份文件</span>'+icon('backup',16)+clipped(r.zipName,'bold select')+'</div>'+
     '<div class="archive-line"><span>保存位置</span>'+icon('folder',16)+locationText(r.backupDir)+'</div>'+
     '<p class="note">ZIP 未加密，可能包含敏感信息。'+
-    (only?'只复制上方标明“备份”的文件，不会卸载软件或删除原文件。':'取消勾选的项目仍会备份，但不会清理。链接和凭据不会处理。')+'</p>':'';
+    (only?'只复制上方标明“备份”的文件，不会卸载软件或删除原文件。':inApp?'会话、技能与配置默认先归档校验再清理；可随时在“备份记录”恢复。':'取消勾选的项目仍会备份，但不会清理。链接和凭据不会处理。')+'</p>'+
+    (inApp?'<label class="inapp-cache-opt"><input type="checkbox" id="opt-skip-cache-backup" '+(skipBackupForCaches?'checked ':'')+'>缓存/运行时跳过归档（仅加速释放大缓存，会话与技能仍强制先归档）</label>':'')
+    :'';
+  if (inApp && $('#opt-skip-cache-backup')) {
+    $('#opt-skip-cache-backup').onchange=e=>{
+      ui.preview.skipBackupForCaches=Boolean(e.target.checked);
+      refreshSelection();
+    };
+  }
   $('#commit').hidden=!r.planId;
   $('#commit').className=only?'primary':'danger';
   $('#cancel-preview').textContent=r.planId?'取消':'返回列表';
@@ -66,11 +133,12 @@ function renderPreview() {
 }
 
 function refreshSelection() {
-  const {result:r,selected}=ui.preview;
+  const {result:r,selected,skipBackupForCaches,focusedItemId}=ui.preview;
+  const shown=visibleItems();
   const box=$('#select-all');
-  const removable=r.items.filter(item=>item.selectable);
-  box.checked=Boolean(removable.length && selected.size===removable.length);
-  box.indeterminate=selected.size>0 && selected.size<removable.length;
+  const removable=shown.filter(item=>item.selectable);
+  box.checked=Boolean(removable.length && removable.every(item=>selected.has(item.id)));
+  box.indeterminate=removable.some(item=>selected.has(item.id)) && !box.checked;
   for (const input of $$('#file-rows input')) {
     const i=Number(input.dataset.item);
     const item=r.items[i];
@@ -78,21 +146,43 @@ function refreshSelection() {
     $('[data-action="'+i+'"]').textContent=itemDisposition(item);
   }
   $('#commit').disabled=!r.planId || (!r.backupOnly && !selected.size);
-  $('#commit').textContent=r.backupOnly?'只备份':'备份并清理 '+selected.size+' 项';
+  const chosen=r.items.filter(i=>selected.has(i.id));
+  const allDirectCaches=Boolean(r.inApp && skipBackupForCaches && chosen.length && chosen.every(i=>i.category==='cache'||i.category==='runtime'));
+  $('#commit').textContent=r.backupOnly?'只备份':allDirectCaches?'清理 '+selected.size+' 项缓存':'备份并清理 '+selected.size+' 项';
+  const focused=focusedItemId ? r.items.find(i=>i.id===focusedItemId) : null;
   let note='';
-  if (r.backupOnly) note='写入 ZIP 后，逐个校验文件内容。';
-  else if (r.planId) {
-    const chosen=r.items.filter(i=>selected.has(i.id));
+  if (focused?.lineageDetail) {
+    note='<b>'+display(focused.lineageSource || '来源')+'</b>：'+display(focused.lineageDetail);
+  } else if (r.backupOnly) {
+    note='写入 ZIP 后，逐个校验文件内容。';
+  } else if (r.planId) {
     const size=chosen.reduce((n,i)=>n+i.size,0);
     const files=chosen.reduce((n,i)=>n+i.fileCount,0);
-    note='<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　先备份会话和配置，校验通过后清理所选文件。';
-  } else note='此预览不会修改文件。';
+    note=allDirectCaches
+      ? '<b>已选 '+count(files)+' 个缓存/运行时文件 · '+bytes(size)+'</b>　已开启快速模式，直接安全清理，不写入归档 ZIP。'
+      : '<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　先备份所选文件，校验通过后再清理。';
+  } else {
+    note='此预览不会修改文件。';
+  }
   $('#preview-notes').innerHTML=note;
 }
 $('#select-all').onchange=event=>{
-  const {selected,result}=ui.preview;
-  selected.clear();
-  if (event.target.checked) for (const item of result.items) if (item.selectable) selected.add(item.id);
+  const {selected}=ui.preview;
+  for (const item of visibleItems()) {
+    if (!item.selectable) continue;
+    if (event.target.checked) selected.add(item.id);
+    else selected.delete(item.id);
+  }
+  refreshSelection();
+};
+$('#file-rows').onclick=event=>{
+  if (event.target.tagName==='INPUT') return;
+  const tr=event.target.closest('tr[data-item-row]');
+  if (!tr) return;
+  const item=ui.preview?.result.items[Number(tr.dataset.itemRow)];
+  if (!item) return;
+  ui.preview.focusedItemId=item.id;
+  for (const row of $$('#file-rows tr')) row.classList.toggle('row-focused', row===tr);
   refreshSelection();
 };
 $('#file-rows').onchange=event=>{
@@ -105,13 +195,15 @@ $('#file-rows').onchange=event=>{
 };
 
 async function commitPreview() {
-  const {result:r,selected}=ui.preview;
+  const {result:r,selected,skipBackupForCaches}=ui.preview;
   if (ui.busy||!r.planId||(!r.backupOnly&&!selected.size)) return;
   const only=r.backupOnly;
+  const inApp=Boolean(r.inApp);
   try {
-    const result=await work(only?'正在备份会话和配置…':'正在备份并校验…',
-      only?'将重新读取 ZIP 中的每个文件，核对 SHA-256。':'只有全部文件校验通过后，才会清理选中的文件。',()=>
+    const result=await work(only?'正在备份会话和配置…':'正在处理与校验…',
+      only?'将重新读取 ZIP 中的每个文件，核对 SHA-256。':'对需要归档的项目逐一校验 SHA-256 后清理。',()=>
         only ? invoke('save_backup',{planId:r.planId}) :
+        inApp ? invoke('clean_in_app',{request:{planId:r.planId,itemIds:[...selected],skipBackupForCaches:Boolean(skipBackupForCaches)}}) :
           invoke('clean_items',{request:{planId:r.planId,itemIds:[...selected]}}));
     finish(only?{ok:true,backup:result,backupDir:r.backupDir}:result);
   } catch(error) {
@@ -124,26 +216,32 @@ function finish(result) {
   const {app,result:preview}=ui.preview;
   const retained = result.retainedFiles || [];
   const only=preview.backupOnly;
-  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'已备份，部分文件保留':'备份和清理已完成';
+  const inApp=Boolean(preview.inApp);
+  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'部分清理完成，其余文件已保留':'清理已完成';
   const body=$('#finish-detail');
   const filename=result.backup?.zipName;
-  $('#finish-title').textContent=productName(app)+'  ·  '+(only?'会话备份':'卸载后清理');
+  $('#finish-title').textContent=productName(app)+'  ·  '+(only?'会话备份':inApp?'应用内清理':'卸载后清理');
   const cancelled=title.includes('已取消');
   let summary='<div class="outcome '+(result.ok?'ok':cancelled?'':'error')+'">'+icon(result.ok?'success':cancelled?'back':'alert',25)+'<h2>'+esc(title)+'</h2></div>';
   let actions='';
   if (result.ok) {
     summary+='<p>'+(only ? '已备份 '+count(result.backup.zipEntries)+' 个文件。原文件未修改，软件未卸载。' :
       '实际清理 '+count(result.cleanedFiles)+' 个文件，释放 '+bytes(result.freedBytes)+'。'+
-      (result.unselectedCount?'未选中的 '+result.unselectedCount+' 项已备份并保留。':''))+'</p>'+
-      '<dl><dt>ZIP 文件</dt><dd>'+display(filename)+'</dd><dt>保存位置</dt><dd>'+display(result.backupDir)+
-      '</dd><dt>压缩包大小</dt><dd>'+bytes(result.backup.zipSize)+'</dd><dt>完整性</dt><dd>'+count(result.backup.zipEntries)+
-      ' 个文件均已逐一校验</dd></dl>';
+      (result.unselectedCount?'未选中的 '+result.unselectedCount+' 项已完整保留。':''))+'</p>';
+    if (result.backup) {
+      summary+='<dl><dt>ZIP 文件</dt><dd>'+display(filename)+'</dd><dt>保存位置</dt><dd>'+display(result.backupDir)+
+        '</dd><dt>压缩包大小</dt><dd>'+bytes(result.backup.zipSize)+'</dd><dt>完整性</dt><dd>'+count(result.backup.zipEntries)+
+        ' 个文件均已逐一校验</dd></dl>';
+    }
     if (retained.length) {
       summary+='<details open><summary>'+count(retained.length)+' 个文件已变化或被占用，未清理</summary><div class="retained select">'+
         retained.map(path=>'<div>'+display(path)+'</div>').join('')+'</div></details>';
     }
-    summary+='<p class="note">ZIP 未加密，请妥善保存。可在“备份记录”中校验，或恢复到一个新目录。</p>';
-    actions='<button id="done-history">'+icon('history')+'备份记录</button><button id="done-open">'+icon('folder')+'打开备份目录</button>'+
+    if (result.backup) {
+      summary+='<p class="note">ZIP 未加密，请妥善保存。可在“备份记录”中校验，或恢复到一个新目录。</p>';
+    }
+    actions=(filename?'<button id="done-history">'+icon('history')+'备份记录</button>':'')+
+      '<button id="done-open">'+icon('folder')+'打开备份目录</button>'+
       '<span class="spacer"></span><button class="primary" id="done">完成</button>';
   } else {
     if (cancelled) summary+='<p>本次没有生成新的备份。如需继续，请重新扫描。</p>';

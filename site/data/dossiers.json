@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generatedAt": "2026-12-17T01:41:53.550Z",
+  "generatedAt": "2026-12-17T01:57:31.419Z",
   "siteUrl": "https://down1982.github.io/ai-cleaner/",
   "skillUrl": "https://down1982.github.io/ai-cleaner/skill/SKILL.md",
   "v2ManifestUrl": "https://down1982.github.io/ai-cleaner-rules/v2/dossiers/manifest.json",
@@ -2294,6 +2294,866 @@
         "verifyCommands": [
           "Get-Process '*Token Monitor*' -ErrorAction SilentlyContinue"
         ]
+      }
+    },
+    {
+      "id": "openbot",
+      "displayName": "OpenBot",
+      "vendor": "Synthetify Labs",
+      "category": "agent-desktop",
+      "riskLevel": "high",
+      "riskTag": "AI Agent · Launchd 驻留",
+      "summary": "AI 桌面 Agent，本机可能写入 OpenBot 数据目录、openbot-updater 缓存及后台 LaunchAgent（如 local.openbot.*）。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "app.openbot.desktop"
+      ],
+      "macos": {
+        "appPaths": [
+          "/Applications/OpenBot.app",
+          "~/Applications/OpenBot.app"
+        ],
+        "bundleIds": [
+          "app.openbot.desktop"
+        ],
+        "processes": [
+          "OpenBot"
+        ],
+        "launchdPatterns": [
+          "*openbot*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/OpenBot"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/OpenBot",
+          "~/.openbot"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/openbot-updater",
+          "~/Library/Caches/app.openbot.desktop*",
+          "~/Library/HTTPStorages/app.openbot.desktop",
+          "~/Library/Logs/OpenBot"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [
+          {
+            "target": "~/Library/LaunchAgents/local.openbot.*.plist",
+            "action": "bootout_and_delete",
+            "note": "OpenBot 注册的后台 LaunchAgent，清理前先 launchctl bootout 停用"
+          }
+        ],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库与工作区"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'openbot' || echo 'NO_OPENBOT_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "OpenBot Desktop"
+        ],
+        "processes": [
+          "OpenBot.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\OpenBot"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\OpenBot",
+          "%LOCALAPPDATA%\\OpenBot"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "Get-Process '*OpenBot*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    {
+      "id": "kirocrew",
+      "displayName": "Kiro Crew",
+      "vendor": "Kiro Crew",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "AI Agent 桌面端",
+      "summary": "多 Agent 协同编码桌面工具，本机通常在 ~/.kiro、~/.kirocrew.breadcrumb 与 kirocrew-desktop 保存会话与工作态。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.amazon.kiro.crew",
+        "dev.kiro.desktop"
+      ],
+      "macos": {
+        "appPaths": [
+          "/Applications/KiroCrew.app",
+          "~/Applications/KiroCrew.app"
+        ],
+        "bundleIds": [
+          "com.amazon.kiro.crew",
+          "dev.kiro.desktop"
+        ],
+        "processes": [
+          "KiroCrew",
+          "Kiro Crew"
+        ],
+        "launchdPatterns": [
+          "*kirocrew*"
+        ],
+        "sessionPaths": [
+          "~/.kiro",
+          "~/Library/Application Support/kirocrew-desktop"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/kirocrew-desktop",
+          "~/.kiro",
+          "~/.kirocrew.breadcrumb"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*kiro*",
+          "~/Library/Logs/KiroCrew"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'kirocrew|kiro' || echo 'NO_KIROCREW_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Kiro Crew"
+        ],
+        "processes": [
+          "KiroCrew.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%USERPROFILE%\\.kiro"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\kirocrew-desktop",
+          "%LOCALAPPDATA%\\kirocrew-desktop"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "Get-Process '*Kiro*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    {
+      "id": "hermes",
+      "displayName": "Hermes",
+      "vendor": "Nous Research",
+      "category": "agent-desktop",
+      "riskLevel": "high",
+      "riskTag": "AI Agent · Gateway Launchd",
+      "summary": "Nous Research AI Agent 桌面端，会在 ~/.hermes 存放状态与模型配置，并注册 ai.hermes.* 后台守护项。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.nousresearch.hermes.setup",
+        "com.nousresearch.hermes"
+      ],
+      "macos": {
+        "appPaths": [
+          "/Applications/Hermes.app",
+          "~/Applications/Hermes.app"
+        ],
+        "bundleIds": [
+          "com.nousresearch.hermes.setup",
+          "com.nousresearch.hermes"
+        ],
+        "processes": [
+          "Hermes"
+        ],
+        "launchdPatterns": [
+          "*hermes*"
+        ],
+        "sessionPaths": [
+          "~/.hermes",
+          "~/Library/Application Support/Hermes"
+        ],
+        "dataPaths": [
+          "~/.hermes",
+          "~/Library/Application Support/Hermes"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.nousresearch.hermes.setup"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [
+          {
+            "target": "~/Library/LaunchAgents/ai.hermes.*.plist",
+            "action": "bootout_and_delete",
+            "note": "Hermes 后台网关服务（如 ai.hermes.gateway.plist），卸载前先 bootout 停用"
+          }
+        ],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'hermes' || echo 'NO_HERMES_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Nous Research Hermes"
+        ],
+        "processes": [
+          "Hermes.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%USERPROFILE%\\.hermes"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Hermes",
+          "%LOCALAPPDATA%\\Hermes"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "Get-Process '*Hermes*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    {
+      "id": "openmausbot",
+      "displayName": "OpenMausBot",
+      "vendor": "OpenMausBot",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "AI Bot 桌面助手",
+      "summary": "开源 AI Bot 桌面端，会在 ~/.openmausbot 与 Application Support/openmausbot 保存配置和缓存。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.openmausbot.app"
+      ],
+      "macos": {
+        "appPaths": [
+          "/Applications/OpenMausBot.app",
+          "~/Applications/OpenMausBot.app"
+        ],
+        "bundleIds": [
+          "com.openmausbot.app"
+        ],
+        "processes": [
+          "OpenMausBot"
+        ],
+        "launchdPatterns": [
+          "*openmausbot*"
+        ],
+        "sessionPaths": [
+          "~/.openmausbot",
+          "~/Library/Application Support/openmausbot"
+        ],
+        "dataPaths": [
+          "~/.openmausbot",
+          "~/Library/Application Support/openmausbot"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.openmausbot.app*",
+          "~/Library/Caches/openmausbot-updater"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'openmausbot' || echo 'NO_OPENMAUSBOT_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "OpenMausBot"
+        ],
+        "processes": [
+          "OpenMausBot.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%USERPROFILE%\\.openmausbot"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\openmausbot",
+          "%LOCALAPPDATA%\\openmausbot"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "Get-Process '*OpenMausBot*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    {
+      "id": "ds-bot",
+      "displayName": "DS Bot",
+      "vendor": "Fei2411",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "AI Bot 桌面端",
+      "summary": "DeepSeek / AI Bot 桌面客户端（io.github.fei2411.dsbot）。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "io.github.fei2411.dsbot"
+      ],
+      "macos": {
+        "appPaths": [
+          "/Applications/DS Bot.app",
+          "~/Applications/DS Bot.app"
+        ],
+        "bundleIds": [
+          "io.github.fei2411.dsbot"
+        ],
+        "processes": [
+          "DS Bot"
+        ],
+        "launchdPatterns": [
+          "*dsbot*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/DS Bot"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/DS Bot"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/io.github.fei2411.dsbot*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'dsbot|DS Bot' || echo 'NO_DSBOT_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "DS Bot"
+        ],
+        "processes": [
+          "DS Bot.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\DS Bot"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\DS Bot",
+          "%LOCALAPPDATA%\\DS Bot"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "包含 .git 的用户代码仓库"
+        ],
+        "verifyCommands": [
+          "Get-Process '*DS Bot*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    {
+      "id": "ollama",
+      "displayName": "ollama",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "ollama 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.electron.ollama",
+        "com.ollama.ollama"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.electron.ollama",
+          "com.ollama.ollama"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "lm-studio",
+      "displayName": "lm-studio",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "lm-studio 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "ai.elementlabs.lmstudio"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "ai.elementlabs.lmstudio"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "cherry-studio",
+      "displayName": "cherry-studio",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "cherry-studio 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.kangfenmao.CherryStudio"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.kangfenmao.CherryStudio"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "jan",
+      "displayName": "jan",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "jan 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "jan.ai.app"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "jan.ai.app"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "anythingllm",
+      "displayName": "anythingllm",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "anythingllm 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.anythingllm"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.anythingllm"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "msty",
+      "displayName": "msty",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "msty 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "app.msty.app"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "app.msty.app"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "chatbox",
+      "displayName": "chatbox",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "chatbox 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "xyz.chatboxapp.app"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "xyz.chatboxapp.app"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "perplexity",
+      "displayName": "perplexity",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "perplexity 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "ai.perplexity.mac",
+        "ai.perplexity.comet"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "ai.perplexity.mac",
+          "ai.perplexity.comet"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "kimi",
+      "displayName": "kimi",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "kimi 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.moonshot.kimi"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.moonshot.kimi"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "yuanbao",
+      "displayName": "yuanbao",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "yuanbao 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.tencent.hunyuan.app.chat",
+        "com.tencent.yuanbao"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.tencent.hunyuan.app.chat",
+          "com.tencent.yuanbao"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      }
+    },
+    {
+      "id": "goose",
+      "displayName": "goose",
+      "vendor": "Unknown",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "标准生态应用",
+      "summary": "goose 本地安装与残留清理档案。",
+      "npm": [],
+      "msix": [],
+      "win32": [],
+      "bundleIds": [
+        "com.electron.goose",
+        "com.block.goose"
+      ],
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [
+          "com.electron.goose",
+          "com.block.goose"
+        ],
+        "processes": [],
+        "launchdPatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
+      },
+      "windows": {
+        "installHints": [],
+        "processes": [],
+        "servicePatterns": [],
+        "sessionPaths": [],
+        "dataPaths": [],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": []
       }
     }
   ]

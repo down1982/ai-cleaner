@@ -1639,6 +1639,152 @@ pub fn run_checked(
     result
 }
 
+/// Safely remove already-approved cache/runtime items without archiving them first.
+/// Refuses symlinks and non-cache/non-runtime categories.
+pub fn delete_paths_without_backup(
+    items: &[Leftover],
+    backup_dir: &Path,
+    progress: &mut Transfer<'_>,
+) -> CleanResult {
+    let mut result = CleanResult {
+        ok: true,
+        cleaned_items: 0,
+        cleaned_files: 0,
+        freed_bytes: 0,
+        links_removed: 0,
+        backup: None,
+        retained_files: Vec::new(),
+        backup_dir: backup_dir.to_string_lossy().into_owned(),
+        read_only_count: 0,
+        unselected_count: 0,
+        failure: None,
+    };
+
+    if progress.phase("clean", items.len().max(1) as u64).is_err() {
+        result.ok = false;
+        result.failure = Some(CleanFailure {
+            message: "操作已取消，未处理文件已保留".into(),
+            detail: "操作已取消。".into(),
+            zip_kept: String::new(),
+            next_steps: vec!["可随时重新扫描。".into()],
+        });
+        return result;
+    }
+    for item in items {
+        let allowed_cat = matches!(item.category.as_deref(), Some("cache" | "runtime"));
+        if !allowed_cat || !item.selectable {
+            result.retained_files.push(item.path.clone());
+            let _ = progress.advance(1);
+            continue;
+        }
+        if progress.advance(0).is_err() {
+            result.ok = false;
+            result.failure = Some(CleanFailure {
+                message: "操作已取消，未处理文件已保留".into(),
+                detail: "操作已取消。".into(),
+                zip_kept: String::new(),
+                next_steps: vec!["可随时重新扫描。".into()],
+            });
+            return result;
+        }
+
+        let target = Path::new(&item.path);
+        if target
+            .parent()
+            .is_none_or(|p| check_path(p).is_err())
+        {
+            result.retained_files.push(item.path.clone());
+            let _ = progress.advance(1);
+            continue;
+        }
+
+        let Ok(meta) = fs::symlink_metadata(target) else {
+            let _ = progress.advance(1);
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            result.retained_files.push(item.path.clone());
+            let _ = progress.advance(1);
+            continue;
+        }
+
+        if meta.is_file() {
+            let bytes = meta.len();
+            if fs::remove_file(target).is_ok() {
+                result.cleaned_items += 1;
+                result.cleaned_files += 1;
+                result.freed_bytes = result.freed_bytes.saturating_add(bytes);
+            } else {
+                result.retained_files.push(item.path.clone());
+            }
+            let _ = progress.advance(1);
+            continue;
+        }
+
+        if meta.is_dir() {
+            let (removed_files, freed, ok) = remove_dir_no_symlinks(target, &mut result.retained_files);
+            result.cleaned_files = result.cleaned_files.saturating_add(removed_files);
+            result.freed_bytes = result.freed_bytes.saturating_add(freed);
+            if ok {
+                result.cleaned_items += 1;
+            }
+        }
+        let _ = progress.advance(1);
+    }
+
+    result
+}
+
+fn remove_dir_no_symlinks(root: &Path, retained: &mut Vec<String>) -> (u64, u64, bool) {
+    let mut stack = vec![root.to_path_buf()];
+    let mut post_dirs = Vec::new();
+    let mut cleaned_files = 0u64;
+    let mut freed_bytes = 0u64;
+    let mut all_clean = true;
+
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            all_clean = false;
+            continue;
+        };
+        post_dirs.push(dir);
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(m) = fs::symlink_metadata(&p) else {
+                all_clean = false;
+                continue;
+            };
+            if m.file_type().is_symlink() {
+                all_clean = false;
+                retained.push(p.to_string_lossy().into_owned());
+                continue;
+            }
+            if m.is_dir() {
+                stack.push(p);
+            } else {
+                let bytes = if m.is_file() { m.len() } else { 0 };
+                if fs::remove_file(&p).is_ok() {
+                    if m.is_file() {
+                        cleaned_files = cleaned_files.saturating_add(1);
+                        freed_bytes = freed_bytes.saturating_add(bytes);
+                    }
+                } else {
+                    all_clean = false;
+                    retained.push(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
+    for dir in post_dirs.into_iter().rev() {
+        if fs::remove_dir(&dir).is_err() {
+            all_clean = false;
+        }
+    }
+
+    (cleaned_files, freed_bytes, all_clean)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -298,6 +298,108 @@
         "@opencode/cli",
         "@opencode-ai/cli"
       ]
+    },
+    {
+      "id": "openbot",
+      "bundleIds": [
+        "app.openbot.desktop"
+      ]
+    },
+    {
+      "id": "kirocrew",
+      "bundleIds": [
+        "com.amazon.kiro.crew",
+        "dev.kiro.desktop"
+      ]
+    },
+    {
+      "id": "hermes",
+      "bundleIds": [
+        "com.nousresearch.hermes.setup",
+        "com.nousresearch.hermes"
+      ]
+    },
+    {
+      "id": "openmausbot",
+      "bundleIds": [
+        "com.openmausbot.app"
+      ]
+    },
+    {
+      "id": "ds-bot",
+      "bundleIds": [
+        "io.github.fei2411.dsbot"
+      ]
+    },
+    {
+      "id": "ollama",
+      "bundleIds": [
+        "com.electron.ollama",
+        "com.ollama.ollama"
+      ]
+    },
+    {
+      "id": "lm-studio",
+      "bundleIds": [
+        "ai.elementlabs.lmstudio"
+      ]
+    },
+    {
+      "id": "cherry-studio",
+      "bundleIds": [
+        "com.kangfenmao.CherryStudio"
+      ]
+    },
+    {
+      "id": "jan",
+      "bundleIds": [
+        "jan.ai.app"
+      ]
+    },
+    {
+      "id": "anythingllm",
+      "bundleIds": [
+        "com.anythingllm"
+      ]
+    },
+    {
+      "id": "msty",
+      "bundleIds": [
+        "app.msty.app"
+      ]
+    },
+    {
+      "id": "chatbox",
+      "bundleIds": [
+        "xyz.chatboxapp.app"
+      ]
+    },
+    {
+      "id": "perplexity",
+      "bundleIds": [
+        "ai.perplexity.mac",
+        "ai.perplexity.comet"
+      ]
+    },
+    {
+      "id": "kimi",
+      "bundleIds": [
+        "com.moonshot.kimi"
+      ]
+    },
+    {
+      "id": "yuanbao",
+      "bundleIds": [
+        "com.tencent.hunyuan.app.chat",
+        "com.tencent.yuanbao"
+      ]
+    },
+    {
+      "id": "goose",
+      "bundleIds": [
+        "com.electron.goose",
+        "com.block.goose"
+      ]
     }
   ]
 }

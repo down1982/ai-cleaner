@@ -82,6 +82,9 @@ pub(crate) fn row(path: &Path, id: &str, selectable: bool) -> Leftover {
         category: None,
         archive_bucket: None,
         patch_target: None,
+        lineage_tag: None,
+        lineage_source: None,
+        lineage_detail: None,
     }
 }
 

@@ -5,6 +5,7 @@ mod client;
 pub mod config;
 mod folders;
 pub mod leftovers;
+pub mod lineage;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod model;
@@ -45,6 +46,7 @@ const BUSY: &str = "正在处理上一项操作，请完成后重试。";
 #[derive(Default)]
 struct Session {
     preview: Option<Preview>,
+    in_app_preview: Option<workflow::InAppPreview>,
     removed: HashMap<String, AppEntry>,
     restored: Option<PathBuf>,
     folders: folders::Choices,
@@ -257,7 +259,114 @@ fn scan_leftovers(app_id: String, state: State<'_, Arc<Backend>>) -> Result<Scan
         state.next_id.fetch_add(1, Ordering::Relaxed),
     )?;
     session.preview = preview;
+    session.in_app_preview = None;
     Ok(result)
+}
+
+#[tauri::command(async)]
+fn scan_in_app(app_id: String, state: State<'_, Arc<Backend>>) -> Result<ScanResult, String> {
+    let mut session = state.begin()?;
+    session.preview = None;
+    session.in_app_preview = None;
+    let (result, preview) = workflow::scan_in_app(
+        &state.inventory(),
+        &app_id,
+        state.next_id.fetch_add(1, Ordering::Relaxed),
+    )?;
+    session.in_app_preview = preview;
+    Ok(result)
+}
+
+#[tauri::command(async)]
+fn clean_in_app(
+    request: CleanRequest,
+    window: tauri::Window,
+    state: State<'_, Arc<Backend>>,
+) -> Result<CleanResult, String> {
+    let mut session = state.begin()?;
+    let _writer = state.writer()?;
+    let preview = session
+        .in_app_preview
+        .as_ref()
+        .ok_or("应用内预览已失效，请重新扫描。")?;
+    preview.validate(request.plan_id)?;
+    let chosen = preview.select_items(&request.item_ids)?;
+    let total_selectable = preview.items.iter().filter(|i| i.selectable).count();
+    let read_only_count = preview.items.iter().filter(|i| !i.selectable).count();
+    let unselected_count = total_selectable.saturating_sub(chosen.len());
+    let app_id = preview.app_id.clone();
+    let app_name = preview.app_name.clone();
+    let profile = preview.profile.clone();
+    let backup_dir = preview.backup_dir.clone();
+    session.in_app_preview = None;
+
+    let mut to_archive = Vec::new();
+    let mut direct_caches = Vec::new();
+    for item in chosen {
+        let is_fast_cache = request.skip_backup_for_caches
+            && matches!(item.category.as_deref(), Some("cache" | "runtime"));
+        if is_fast_cache {
+            direct_caches.push(item);
+        } else {
+            to_archive.push(item);
+        }
+    }
+
+    let mut final_result = CleanResult {
+        ok: true,
+        cleaned_items: 0,
+        cleaned_files: 0,
+        freed_bytes: 0,
+        links_removed: 0,
+        retained_files: Vec::new(),
+        backup: None,
+        backup_dir: backup_dir.to_string_lossy().into_owned(),
+        read_only_count,
+        unselected_count,
+        failure: None,
+    };
+
+    if !to_archive.is_empty() {
+        let plan = clean::Plan::capture_multi(
+            request.plan_id,
+            &app_id,
+            &app_name,
+            &profile,
+            backup_dir.clone(),
+            &mut to_archive,
+        )
+        .map_err(|e| e.to_string())?;
+        let all_ids = plan.all_group_ids();
+        let archived_res =
+            clean::run_checked(&plan, &all_ids, &mut state.transfer(window.clone()), || Ok(()));
+        if !archived_res.ok {
+            return Ok(archived_res);
+        }
+        final_result.cleaned_items += archived_res.cleaned_items;
+        final_result.cleaned_files += archived_res.cleaned_files;
+        final_result.freed_bytes += archived_res.freed_bytes;
+        final_result.links_removed += archived_res.links_removed;
+        final_result.retained_files.extend(archived_res.retained_files);
+        final_result.backup = archived_res.backup;
+    }
+
+    if !direct_caches.is_empty() {
+        let cache_res = clean::delete_paths_without_backup(
+            &direct_caches,
+            &backup_dir,
+            &mut state.transfer(window),
+        );
+        final_result.cleaned_items += cache_res.cleaned_items;
+        final_result.cleaned_files += cache_res.cleaned_files;
+        final_result.freed_bytes += cache_res.freed_bytes;
+        final_result.retained_files.extend(cache_res.retained_files);
+        if !cache_res.ok {
+            final_result.ok = false;
+            final_result.failure = cache_res.failure;
+        }
+    }
+
+    Ok(final_result)
 }
 
 #[tauri::command(async)]
@@ -269,6 +378,13 @@ fn discard_preview(plan_id: u64, state: State<'_, Arc<Backend>>) -> Result<(), S
         .is_some_and(|preview| preview.id() == plan_id)
     {
         session.preview = None;
+    }
+    if session
+        .in_app_preview
+        .as_ref()
+        .is_some_and(|preview| preview.id() == plan_id)
+    {
+        session.in_app_preview = None;
     }
     Ok(())
 }
@@ -660,6 +776,8 @@ pub fn run() {
             save_backup,
             cancel_transfer,
             scan_leftovers,
+            scan_in_app,
+            clean_in_app,
             discard_preview,
             run_uninstall,
             clean_items,

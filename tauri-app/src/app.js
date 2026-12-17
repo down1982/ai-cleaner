@@ -82,8 +82,8 @@ function showDetails() {
     (sourceId?clipped(sourceId,'select'):path?locationText(path):'<span class="note">未提供</span>')+'</div></div>'+
     '<div class="pane-actions"><div class="action-line">'+
     (app.backupProfile?'<button id="pane-backup" class="primary" '+(backup?'':'disabled')+'>备份会话…</button>':'')+
-    (app.canUninstall||pending?'<button id="pane-uninstall" '+(actionable?'':'disabled')+'>卸载…</button>':
-      '<button id="pane-scan" '+(actionable?'':'disabled')+'>预览残留</button>')+'</div>'+
+    (app.canUninstall||pending?'<button id="pane-uninstall" '+(actionable?'':'disabled')+'>卸载…</button>':'')+
+    '<button id="pane-scan" '+(actionable?'':'disabled')+'>应用内清理…</button></div>'+
     '<div class="note">'+mode+'</div></div>';
   bindAction('#pane-backup',()=>showPreview(app,true));
   bindAction('#pane-uninstall',()=>askUninstall(app));

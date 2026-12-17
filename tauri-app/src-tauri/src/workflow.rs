@@ -7,6 +7,135 @@ use std::time::{Duration, Instant};
 pub enum Purpose {
     Backup,
     Cleanup,
+    InAppCleanup,
+}
+
+pub struct InAppPreview {
+    id: u64,
+    pub app_id: String,
+    pub app_name: String,
+    pub profile: String,
+    pub backup_dir: PathBuf,
+    pub items: Vec<Leftover>,
+    created: Instant,
+}
+
+impl InAppPreview {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn validate(&self, id: u64) -> Result<(), String> {
+        if self.id != id {
+            return Err("预览已失效，请重新扫描。".into());
+        }
+        if self.created.elapsed() > Duration::from_secs(30 * 60) {
+            return Err("预览已超过 30 分钟，请重新扫描。".into());
+        }
+        let cfg = config::checked()?;
+        if Path::new(&cfg.backup_dir) != self.backup_dir {
+            return Err("备份位置已变化，请重新扫描。".into());
+        }
+        Ok(())
+    }
+
+    pub fn select_items(&self, item_ids: &[String]) -> Result<Vec<Leftover>, String> {
+        if item_ids.is_empty() {
+            return Err("请至少选择一项可清理的内容。".into());
+        }
+        let mut chosen = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for req_id in item_ids {
+            if !seen.insert(req_id.as_str()) {
+                continue;
+            }
+            let item = self
+                .items
+                .iter()
+                .find(|entry| entry.id == *req_id)
+                .ok_or("所选清理项已失效，请重新扫描。")?;
+            if !item.selectable {
+                return Err("包含受保护的只读项目，已拒绝清理。".into());
+            }
+            chosen.push(item.clone());
+        }
+        if chosen.is_empty() {
+            return Err("没有可执行的清理项。".into());
+        }
+        Ok(chosen)
+    }
+}
+
+pub fn scan_in_app(
+    inventory: &registry::Inventory,
+    app_id: &str,
+    id: u64,
+) -> Result<(ScanResult, Option<InAppPreview>), String> {
+    let app = inventory
+        .apps
+        .iter()
+        .find(|a| a.id == app_id)
+        .ok_or("找不到应用，请刷新软件列表。")?;
+    let mut installed_profiles = std::collections::BTreeSet::new();
+    for entry in &inventory.apps {
+        if let Some(p) = &entry.data_profile {
+            installed_profiles.insert(p.clone());
+        }
+        if let Some(p) = &entry.ai_profile {
+            installed_profiles.insert(p.clone());
+        }
+    }
+    let cfg_res = config::checked();
+    let cfg = cfg_res.clone().unwrap_or_else(|_| config::load());
+    let mut result = leftovers::scan_in_app(app, &cfg, &installed_profiles);
+
+    if let Err(err) = cfg_res {
+        for item in &mut result.items {
+            item.selectable = false;
+            item.default_selected = false;
+        }
+        result.notice = Some(format!("{err} 本次仅提供只读预览。"));
+        return Ok((result, None));
+    }
+
+    let backup_dir = PathBuf::from(&result.backup_dir);
+    if let Err(err) = clean::validate_destination(&backup_dir) {
+        for item in &mut result.items {
+            item.selectable = false;
+            item.default_selected = false;
+        }
+        result.notice = Some(format!("请在设置中检查备份目录。{err}"));
+        return Ok((result, None));
+    }
+
+    if !result.items.iter().any(|i| i.selectable) {
+        return Ok((result, None));
+    }
+
+    let profile = app
+        .data_profile
+        .as_deref()
+        .or(app.ai_profile.as_deref())
+        .unwrap_or("app")
+        .to_string();
+    let stem = crate::util::sanitize_file_stem(&app.name);
+    let short_stem: String = stem.chars().take(48).collect();
+    result.plan_id = id;
+    result.zip_name = format!(
+        "{short_stem}-inapp-{}-{id}.zip",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    );
+
+    let preview = InAppPreview {
+        id,
+        app_id: app.id.clone(),
+        app_name: app.name.clone(),
+        profile,
+        backup_dir,
+        items: result.items.clone(),
+        created: Instant::now(),
+    };
+    Ok((result, Some(preview)))
 }
 
 pub struct Preview {

@@ -243,7 +243,9 @@ fn classify(apps: &mut [AppEntry], rules: &crate::rules::Catalog) {
         app.can_uninstall &= !app.action_token.is_empty();
         if app.kind == "npm" {
             if let Some(profile) = &app.ai_profile {
-                npm_profiles.insert(profile.clone());
+                if profile != "detected-ai" {
+                    npm_profiles.insert(profile.clone());
+                }
             }
         }
     }

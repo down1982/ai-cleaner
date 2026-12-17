@@ -17,6 +17,7 @@ fn usage() {
          \tai-cleaner-cli install-helper\n\
          \tai-cleaner-cli uninstall-helper\n\
          \tai-cleaner-cli scan <app-query>\n\
+         \tai-cleaner-cli scan-in-app <app-query>\n\
          \tai-cleaner-cli scan-leftovers <profile>\n\
          \tai-cleaner-cli clean-leftovers <profile> --confirm\n\
          \tai-cleaner-cli export-sessions <app-query> --out <zip-path> [--stop-first]\n\
@@ -109,6 +110,44 @@ fn cmd_scan(query: &str) -> Result<(), String> {
         );
     }
     println!("\nAI Cleaner 自有归档目录: {}", cfg.backup_dir);
+    Ok(())
+}
+
+fn cmd_scan_in_app(query: &str) -> Result<(), String> {
+    let catalog = rules::Catalog::baseline();
+    let inventory = registry::list_installed(&catalog);
+    let app = find_app(&inventory.apps, query)?;
+    let (scan_res, _preview) = workflow::scan_in_app(&inventory, &app.id, 1)?;
+    println!("应用: {} ({})", app.name, app.id);
+    println!(
+        "AI Profile: {}  Data Profile: {}  发现内部资产: {} 项",
+        app.ai_profile.as_deref().unwrap_or("-"),
+        app.data_profile.as_deref().unwrap_or("-"),
+        scan_res.items.len()
+    );
+    if let Some(notice) = &scan_res.notice {
+        println!("提示: {notice}");
+    }
+    for item in &scan_res.items {
+        let cat = item.category.as_deref().unwrap_or("-");
+        let tag = match item.lineage_tag.as_deref() {
+            Some("copied") => "[拷贝]",
+            Some("copied_modified") => "[已改]",
+            Some("orphan_residue") => "[残留]",
+            _ => "      ",
+        };
+        let mark = if item.default_selected { "*" } else { " " };
+        let src = item
+            .lineage_source
+            .as_deref()
+            .map(|s| format!(" <- {s}"))
+            .unwrap_or_default();
+        println!(
+            "  [{mark}] {:<18} {} {:>5} 文件 {:>10} B | {}{}{}",
+            cat, tag, item.file_count, item.size, item.owner, src,
+            format!(" | {}", item.path)
+        );
+    }
     Ok(())
 }
 
@@ -461,6 +500,7 @@ fn run() -> Result<(), String> {
         "install-helper" if args.len() == 1 => cmd_install_helper(),
         "uninstall-helper" if args.len() == 1 => cmd_uninstall_helper(),
         "scan" if args.len() == 2 => cmd_scan(&args[1]),
+        "scan-in-app" if args.len() == 2 => cmd_scan_in_app(&args[1]),
         "scan-leftovers" if args.len() == 2 => cmd_scan_leftovers(&args[1]),
         "clean-leftovers" => {
             if args.len() < 2 {

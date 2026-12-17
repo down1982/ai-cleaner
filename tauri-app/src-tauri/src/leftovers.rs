@@ -85,6 +85,25 @@ pub fn backup_preview(app: &AppEntry, config: &Config) -> ScanResult {
     collect(app, config, true, true)
 }
 
+pub fn scan_in_app(
+    app: &AppEntry,
+    config: &Config,
+    installed_profiles: &BTreeSet<String>,
+) -> ScanResult {
+    #[cfg(target_os = "macos")]
+    if matches!(app.install, crate::model::Install::MacApp { .. }) {
+        return crate::macos::leftovers::scan_in_app(app, config, installed_profiles);
+    }
+    let mut result = collect(app, config, true, false);
+    result.in_app = true;
+    for item in &mut result.items {
+        item.default_selected = false;
+    }
+    let profile = app.data_profile.as_deref().or(app.ai_profile.as_deref());
+    crate::lineage::OriginIndex::build(installed_profiles).annotate(profile, &mut result.items);
+    result
+}
+
 fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool) -> ScanResult {
     #[cfg(target_os = "macos")]
     if matches!(app.install, crate::model::Install::MacApp { .. }) {
@@ -137,6 +156,9 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             category: None,
             archive_bucket: None,
             patch_target: None,
+            lineage_tag: None,
+            lineage_source: None,
+            lineage_detail: None,
         });
     };
     let profile = if backup_only {
@@ -196,6 +218,7 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
     ScanResult {
         plan_id: 0,
         backup_only,
+        in_app: false,
         notice,
         app_name: app.name.clone(),
         ai_supported: app.ai_profile.is_some(),
