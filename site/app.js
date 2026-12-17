@@ -4,12 +4,203 @@ const LIVE_MANIFEST_URL = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/
 const LIVE_REVISIONS_BASE = 'https://down1982.github.io/ai-cleaner-rules/v1/rules/windows/stable/revisions/';
 const SITE_BASE = 'https://down1982.github.io/ai-cleaner/';
 
-const MODE_CTA_LABELS = {
-  full: '一键复制完整卸载提示词',
-  audit: '一键复制只读体检提示词',
-  backup: '一键复制会话导出提示词',
-  restore: '一键复制安全恢复提示词',
+const prefs = window.AICleanerPrefs;
+
+const WB_I18N = {
+  zh: {
+    pageTitle: 'AI Cleaner · 生态档案与提示词工作台',
+    metaDesc: '无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、安全卸载、只读体检与归档恢复提示词。',
+    syncing: '同步中…',
+    syncBuiltin: (n) => `内置 (${n})`,
+    syncFailed: '加载失败',
+    syncTitle: '实时同步 ai-cleaner-rules v2 统一档案与 v1 签名规则库',
+    copySkill: '复制 Skill',
+    navHome: '首页',
+    navDossiers: '档案 JSON',
+    navDesktop: '下载桌面端',
+    langBtn: 'EN',
+    langAria: 'Switch to English',
+    themeToLightAria: '切换浅色主题',
+    themeToDarkAria: '切换暗黑主题',
+    appSelectAria: '选择目标应用',
+    searchPlaceholder: (n) => `筛选 ${n} 款应用…`,
+    searchAria: '筛选应用',
+    osAria: '目标系统',
+    loading: '加载中…',
+    rawMd: '原始 .md ↗',
+    customNameLabel: '目标应用名称 *',
+    customNamePlaceholder: '例如：Raycast / Notion',
+    customDefaultName: '自定义目标应用',
+    customIdentLabel: 'Bundle ID / npm 包（可选）',
+    customIdentPlaceholder: 'com.example.app 或 @scope/cli',
+    customPathsLabel: '已知数据路径（可选）',
+    modeFull: '卸载',
+    modeAudit: '体检',
+    modeBackup: '备份会话',
+    modeRestore: '恢复归档',
+    optArchiveOwn: '归档至自有目录',
+    optExportDownloads: '导出会话到下载',
+    optSurgicalPatch: '修补跨 Agent 注入',
+    optProtectGit: '保护 Git 与凭据',
+    ctaFull: '一键复制完整卸载提示词',
+    ctaAudit: '一键复制只读体检提示词',
+    ctaBackup: '一键复制会话导出提示词',
+    ctaRestore: '一键复制安全恢复提示词',
+    copyAgentUrl: '复制直链',
+    downloadMd: '下载 .md',
+    copyCmd: '复制命令',
+    copyRestoreCmd: '复制恢复命令',
+    copyAuditCmd: '复制体检命令',
+    auxRestoreTitle: '本地归档位置与 CLI 快捷恢复',
+    auxRestoreDesc: (b, r) => `归档：<code>${b}</code> ｜ 安全恢复：<code>${r}</code>`,
+    auxAuditTitle: '无需 AI Agent · 一行本机只读体检命令',
+    auxAuditDesc: '纯只读命令：不删除或修改任何文件，直接扫描进程、自启项、目录体积与注入引用',
+    dossierHeading: (name, osLabel) => `查看 ${name} · ${osLabel} 生态档案明细`,
+    dossierSubDefault: '内置档案 + 云端同步',
+    dossierSubLive: (v2Synced, rev, merged) =>
+      `${v2Synced ? 'ai-cleaner-rules v2 统一档案' : '内置档案'}${rev ? ` + Win Rev ${rev}（融合 ${merged} 条）` : ''}`,
+    cardIdentTitle: '识别标识与安装入口',
+    cardProcessTitle: '进程与后台驻留项',
+    cardSessionsTitle: '本地会话与记忆目录',
+    cardInjectedTitle: '跨 Agent 注入与外科手术修补',
+    cardDataTitle: '应用数据、缓存与残留路径',
+    cardProtectedTitle: '防误删保护红线',
+    cardVerifyTitle: '卸载后零残留核验命令',
+    emptyIdent: '按实际安装路径或包管理器匹配',
+    emptyProc: '暂无已知常驻后台项，卸载前仍建议按名称检索进程',
+    emptySessions: '暂无已知独立会话目录（清理前仍会扫盘确认）',
+    emptyInjected: '暂无已知跨 Agent 注入条目；提示词仍保留 ~/.agents/skills、hooks.json 安全检查',
+    emptyData: '标准用户数据与缓存目录',
+    emptyProtected: '保护用户源码 Git 仓库、API 凭据及多 Agent 共享配置',
+    bucketHigh: '高侵入 · 跨 Agent 注入',
+    bucketDesktop: '桌面端与 IDE',
+    bucketCli: 'CLI 与辅助工具',
+    bucketCustomGroup: '自定义',
+    customOptionLabel: '+ 自定义任意应用…',
+    customVendor: '自定义应用',
+    customRiskTag: '自定义扫描模式',
+    customSummary: (name) => `针对本机「${name}」的抽丝剥茧卸载方案：先定位主程序、守护进程与跨 Agent 注入，再统一归档校验与清理。`,
+    fallbackVendor: '社区规则',
+    fallbackRiskTag: '云端 rules 同步',
+    fallbackSummary: (id) => `由云端 ai-cleaner-rules 实时同步的识别规则（${id}）。`,
+    footerPrefix: 'Agent 直连：',
+    footerV2: 'v2 云端档案',
+    footerLocalJson: '本地 JSON',
+    footerSubmit: '投稿新档案',
+    footerBuildInfo: (count, date) => `${count} 款应用 · 更新于 ${date || '最新'}`,
+    promptMeta: (lines, chars) => `${lines} 行 · ${chars} 字`,
+    toastCopiedPrompt: (name, os, mode) => `已复制 ${name} (${os} · ${mode}) 提示词`,
+    toastCopiedAgentUrl: '已复制 Agent 直链拉取指令',
+    toastDownloadedMd: (file) => `已下载 ${file}`,
+    toastCopiedAux: (os, isRestore) => `已复制 ${os} ${isRestore ? '恢复命令' : '只读体检命令'}`,
+    toastCopiedSkill: (os) => `已复制 ${os} Skill 安装命令`,
+    labelEnv: '环境变量',
+    labelProc: '进程',
+    labelService: '服务/计划任务',
+  },
+  en: {
+    pageTitle: 'AI Cleaner · Ecosystem Dossiers & Prompt Workbench',
+    metaDesc: 'Get up-to-date AI app ecosystem dossiers (macOS / Windows), safe uninstall, read-only audit, and verified restore prompts without downloading a desktop app.',
+    syncing: 'Syncing…',
+    syncBuiltin: (n) => `Built-in (${n})`,
+    syncFailed: 'Load failed',
+    syncTitle: 'Live sync with ai-cleaner-rules v2 unified dossiers & v1 signed rules',
+    copySkill: 'Copy Skill',
+    navHome: 'Home',
+    navDossiers: 'Dossiers JSON',
+    navDesktop: 'Desktop App',
+    langBtn: '中文',
+    langAria: '切换为中文',
+    themeToLightAria: 'Switch to light theme',
+    themeToDarkAria: 'Switch to dark theme',
+    appSelectAria: 'Select target application',
+    searchPlaceholder: (n) => `Filter ${n} apps…`,
+    searchAria: 'Filter applications',
+    osAria: 'Target OS',
+    loading: 'Loading…',
+    rawMd: 'Raw .md ↗',
+    customNameLabel: 'Target App Name *',
+    customNamePlaceholder: 'e.g. Raycast / Notion',
+    customDefaultName: 'Custom Target App',
+    customIdentLabel: 'Bundle ID / npm package (optional)',
+    customIdentPlaceholder: 'com.example.app or @scope/cli',
+    customPathsLabel: 'Known Data Paths (optional)',
+    modeFull: 'Uninstall',
+    modeAudit: 'Audit',
+    modeBackup: 'Backup',
+    modeRestore: 'Restore',
+    optArchiveOwn: 'Archive to AI Cleaner dir',
+    optExportDownloads: 'Export sessions to Downloads',
+    optSurgicalPatch: 'Patch cross-agent injections',
+    optProtectGit: 'Protect Git repos & credentials',
+    ctaFull: 'Copy Full Uninstall Prompt',
+    ctaAudit: 'Copy Read-Only Audit Prompt',
+    ctaBackup: 'Copy Session Backup Prompt',
+    ctaRestore: 'Copy Safe Restore Prompt',
+    copyAgentUrl: 'Copy Agent Link',
+    downloadMd: 'Download .md',
+    copyCmd: 'Copy Command',
+    copyRestoreCmd: 'Copy Restore Cmd',
+    copyAuditCmd: 'Copy Audit Cmd',
+    auxRestoreTitle: 'Local Archive Path & CLI Quick Restore',
+    auxRestoreDesc: (b, r) => `Backups: <code>${b}</code> | Safe Restore: <code>${r}</code>`,
+    auxAuditTitle: 'No Agent Needed · One-Line Read-Only Audit Command',
+    auxAuditDesc: 'Strictly read-only: scans running processes, startup jobs, disk sizes, and cross-agent references without modifying anything',
+    dossierHeading: (name, osLabel) => `Inspect ${name} · ${osLabel} Ecosystem Dossier`,
+    dossierSubDefault: 'Built-in dossiers + cloud sync',
+    dossierSubLive: (v2Synced, rev, merged) =>
+      `${v2Synced ? 'ai-cleaner-rules v2 unified dossiers' : 'Built-in dossiers'}${rev ? ` + Win Rev ${rev} (${merged} merged)` : ''}`,
+    cardIdentTitle: 'Identifiers & Install Entries',
+    cardProcessTitle: 'Processes & Background Services',
+    cardSessionsTitle: 'Local Sessions & Memory Paths',
+    cardInjectedTitle: 'Cross-Agent Injections & Surgical Patches',
+    cardDataTitle: 'App Data, Caches & Leftover Paths',
+    cardProtectedTitle: 'Protection Redlines',
+    cardVerifyTitle: 'Post-Uninstall Zero-Leftover Verification',
+    emptyIdent: 'Match by installation path or package manager',
+    emptyProc: 'No known persistent daemons; still check active processes before removal',
+    emptySessions: 'No dedicated session path recorded (scan disk before cleanup)',
+    emptyInjected: 'No known cross-agent injection recorded; still inspect ~/.agents/skills and hooks.json',
+    emptyData: 'Standard user data and cache directories',
+    emptyProtected: 'Protect user Git repositories, API credentials, and shared agent configs',
+    bucketHigh: 'High Impact · Cross-Agent Injections',
+    bucketDesktop: 'Desktop & IDEs',
+    bucketCli: 'CLI & Helpers',
+    bucketCustomGroup: 'Custom',
+    customOptionLabel: '+ Custom any app…',
+    customVendor: 'Custom App',
+    customRiskTag: 'Custom Scan Mode',
+    customSummary: (name) => `Deep uninstall plan for "${name}": locate binaries, background daemons, and cross-agent injections, then archive and verify before cleanup.`,
+    fallbackVendor: 'Community Rule',
+    fallbackRiskTag: 'Live rules sync',
+    fallbackSummary: (id) => `Live detection rule synced from ai-cleaner-rules (${id}).`,
+    footerPrefix: 'Agent Endpoints:',
+    footerV2: 'v2 Cloud Dossiers',
+    footerLocalJson: 'Local JSON',
+    footerSubmit: 'Submit Dossier',
+    footerBuildInfo: (count, date) => `${count} apps · Updated ${date || 'latest'}`,
+    promptMeta: (lines, chars) => `${lines} lines · ${chars} chars`,
+    toastCopiedPrompt: (name, os, mode) => `Copied ${name} (${os} · ${mode}) prompt`,
+    toastCopiedAgentUrl: 'Copied Agent quick-fetch command',
+    toastDownloadedMd: (file) => `Downloaded ${file}`,
+    toastCopiedAux: (os, isRestore) => `Copied ${os} ${isRestore ? 'restore command' : 'read-only audit command'}`,
+    toastCopiedSkill: (os) => `Copied ${os} Skill install command`,
+    labelEnv: 'Env',
+    labelProc: 'Process',
+    labelService: 'Service/Task',
+  },
 };
+
+function currentLang() {
+  return prefs ? prefs.getLang() : 'zh';
+}
+
+function t(key, ...args) {
+  const lang = currentLang();
+  const dict = WB_I18N[lang] || WB_I18N.zh;
+  const val = dict[key] !== undefined ? dict[key] : WB_I18N.zh[key];
+  return typeof val === 'function' ? val(...args) : (val || '');
+}
 
 const state = {
   apps: [],
@@ -17,6 +208,8 @@ const state = {
   v2Synced: false,
   v2AppCount: 0,
   liveRevision: null,
+  liveMergedCount: 0,
+  loadFailed: false,
   selectedId: 'orca',
   isCustom: false,
   os: detectDefaultOs(),
@@ -30,7 +223,7 @@ const state = {
     protectGit: true,
   },
   custom: {
-    name: '自定义目标应用',
+    name: '',
     ident: '',
     paths: '',
   },
@@ -40,6 +233,8 @@ const els = {
   syncPill: document.getElementById('sync-status'),
   syncText: document.getElementById('sync-status-text'),
   btnCopySkill: document.getElementById('btn-copy-skill'),
+  btnLang: document.getElementById('btn-lang'),
+  btnTheme: document.getElementById('btn-theme'),
   appSelect: document.getElementById('app-select'),
   searchInput: document.getElementById('search-input'),
   osSelect: document.getElementById('os-select'),
@@ -52,7 +247,8 @@ const els = {
   customName: document.getElementById('custom-name'),
   customIdent: document.getElementById('custom-ident'),
   customPaths: document.getElementById('custom-paths'),
-  modeButtons: [...document.querySelectorAll('[data-mode]')],
+  modeRadios: [...document.querySelectorAll('input[name="wb-mode"]')],
+  modeLabels: [...document.querySelectorAll('.seg-btn[data-mode]')],
   togglesRow: document.getElementById('toggles-row'),
   toggleLabels: [...document.querySelectorAll('.toggle-item[data-modes]')],
   optArchiveOwn: document.getElementById('opt-archive-own'),
@@ -82,6 +278,7 @@ const els = {
   cardVerify: document.getElementById('card-verify'),
   footerBuildInfo: document.getElementById('footer-build-info'),
   toast: document.getElementById('toast'),
+  i18nNodes: [...document.querySelectorAll('[data-i18n]')],
 };
 
 function detectDefaultOs() {
@@ -140,11 +337,11 @@ function buildDynamicFallbackApp(profile) {
   return {
     id: profile.id,
     displayName: profile.win32?.[0]?.name || profile.id,
-    vendor: profile.win32?.[0]?.publisher || '社区规则',
+    vendor: profile.win32?.[0]?.publisher || t('fallbackVendor'),
     category: profile.npm?.length ? 'cli' : 'agent-desktop',
     riskLevel: 'medium',
-    riskTag: '云端 rules 同步',
-    summary: `由云端 ai-cleaner-rules 实时同步的识别规则（${profile.id}）。`,
+    riskTag: t('fallbackRiskTag'),
+    summary: t('fallbackSummary', profile.id),
     npm: profile.npm || [],
     msix: profile.msix || [],
     win32: profile.win32 || [],
@@ -159,7 +356,7 @@ function buildDynamicFallbackApp(profile) {
       cachePaths: [`~/Library/Caches/*${profile.id}*`],
       cliSymlinks: (profile.npm || []).map((pkg) => `npm uninstall -g ${pkg}`),
       injectedComponents: [],
-      protectedPaths: ['含 .git 的用户代码仓库与凭据文件'],
+      protectedPaths: [t('emptyProtected')],
       verifyCommands: [`pgrep -fl -i '${profile.id}' || echo 'NO_PROCESS'`],
     },
     windows: {
@@ -175,7 +372,7 @@ function buildDynamicFallbackApp(profile) {
       cachePaths: [],
       envOverrides: [],
       injectedComponents: [],
-      protectedPaths: ['用户源码仓库与凭据文件'],
+      protectedPaths: [t('emptyProtected')],
       verifyCommands: [`Get-Process '*${profile.id}*' -ErrorAction SilentlyContinue`],
     },
   };
@@ -183,7 +380,7 @@ function buildDynamicFallbackApp(profile) {
 
 function buildActiveApp() {
   if (state.isCustom) {
-    const rawName = (state.custom.name || '').trim() || '自定义目标应用';
+    const rawName = (state.custom.name || '').trim() || t('customDefaultName');
     const rawIdent = (state.custom.ident || '').trim();
     const rawPaths = (state.custom.paths || '')
       .split(/[,，;\n]+/)
@@ -194,15 +391,16 @@ function buildActiveApp() {
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, '') || 'custom-app';
+    const isEn = currentLang() === 'en';
 
     return {
       id: slug,
       displayName: rawName,
-      vendor: '自定义应用',
+      vendor: t('customVendor'),
       category: 'custom',
       riskLevel: 'medium',
-      riskTag: '自定义扫描模式',
-      summary: `针对本机「${rawName}」的抽丝剥茧卸载方案：先定位主程序、守护进程与跨 Agent 注入，再统一归档校验与清理。`,
+      riskTag: t('customRiskTag'),
+      summary: t('customSummary', rawName),
       npm: rawIdent && !rawIdent.includes('.') ? [rawIdent] : [],
       msix: [],
       win32: [],
@@ -222,25 +420,36 @@ function buildActiveApp() {
           `~/Library/Caches/*${slug}*`,
           `~/Library/Logs/${rawName}`,
         ],
-        cliSymlinks: [`检查 /usr/local/bin、/opt/homebrew/bin、~/.local/bin 中与 ${rawName} 相关的命令/软链`],
+        cliSymlinks: [
+          isEn
+            ? `Inspect /usr/local/bin, /opt/homebrew/bin, ~/.local/bin for ${rawName} binaries or symlinks`
+            : `检查 /usr/local/bin、/opt/homebrew/bin、~/.local/bin 中与 ${rawName} 相关的命令/软链`,
+        ],
         injectedComponents: [
           {
-            target: '~/.agents/skills、~/.codex/hooks.json、~/.claude/settings.json、~/.gemini/config/hooks.json',
+            target: '~/.agents/skills, ~/.codex/hooks.json, ~/.claude/settings.json, ~/.gemini/config/hooks.json',
             action: 'search_then_surgical_patch',
-            note: `先只读检索是否包含 ${rawName} / ${slug} 注入条目；若有，先归档再做结构化剔除`,
+            note: isEn
+              ? `Read-only search for entries belonging to ${rawName} / ${slug}; if found, archive first and remove surgically`
+              : `先只读检索是否包含 ${rawName} / ${slug} 注入条目；若有，先归档再做结构化剔除`,
           },
         ],
-        protectedPaths: [
-          '包含 .git 的用户代码仓库或 worktree（严禁自动删除）',
-          '独立代理脚本及非目标应用的共享配置目录',
-        ],
+        protectedPaths: isEn
+          ? [
+              'User code repositories or worktrees containing .git (never delete automatically)',
+              'Standalone helper scripts and shared configs unrelated to the target app',
+            ]
+          : [
+              '包含 .git 的用户代码仓库或 worktree（严禁自动删除）',
+              '独立代理脚本及非目标应用的共享配置目录',
+            ],
         verifyCommands: [
           `pgrep -fl -i '${rawName}' || echo 'NO_TARGET_PROCESS'`,
           `ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons 2>/dev/null | grep -i '${slug}' || echo 'NO_LAUNCHD'`,
         ],
       },
       windows: {
-        installHints: [rawIdent || `Win32 / MSIX / npm 搜索 ${rawName}`],
+        installHints: [rawIdent || (isEn ? `Search Win32 / MSIX / npm for ${rawName}` : `Win32 / MSIX / npm 搜索 ${rawName}`)],
         processes: [`${rawName}.exe`],
         servicePatterns: [`*${rawName}*`],
         sessionPaths: rawPaths,
@@ -249,12 +458,16 @@ function buildActiveApp() {
         envOverrides: [],
         injectedComponents: [
           {
-            target: '%USERPROFILE%\\.agents\\skills、.codex\\hooks.json、.claude\\settings.json',
+            target: '%USERPROFILE%\\.agents\\skills, .codex\\hooks.json, .claude\\settings.json',
             action: 'search_then_surgical_patch',
-            note: '仅移除明确属于目标应用的注入项',
+            note: isEn
+              ? 'Remove only entries explicitly belonging to the target app'
+              : '仅移除明确属于目标应用的注入项',
           },
         ],
-        protectedPaths: ['用户代码仓库、凭据与共享 Agent 配置'],
+        protectedPaths: isEn
+          ? ['User code repositories, credentials, and shared agent configs']
+          : ['用户代码仓库、凭据与共享 Agent 配置'],
         verifyCommands: [
           `Get-Process '*${rawName}*' -ErrorAction SilentlyContinue`,
           `Get-ScheduledTask | Where-Object { $_.TaskName -match '${rawName}' }`,
@@ -316,6 +529,7 @@ function buildRestoreQuickCommand(app) {
 }
 
 function generatePrompt(app) {
+  const isEn = currentLang() === 'en';
   const osName = state.os === 'macos' ? 'macOS' : 'Windows';
   const osData = state.os === 'macos' ? app.macos : app.windows;
   const backupRoot =
@@ -326,8 +540,11 @@ function generatePrompt(app) {
     state.os === 'macos'
       ? '~/Library/Application Support/AI Cleaner/Restored/'
       : '%LOCALAPPDATA%\\AI Cleaner\\Restored\\';
-  const downloadsExport =
-    state.os === 'macos'
+  const downloadsExport = isEn
+    ? state.os === 'macos'
+      ? `~/Downloads/${app.displayName}-sessions-<YYYYMMDD>.zip`
+      : `%USERPROFILE%\\Downloads\\${app.displayName}-sessions-<YYYYMMDD>.zip`
+    : state.os === 'macos'
       ? `~/Downloads/${app.displayName}-本地会话归档-<YYYYMMDD>.zip`
       : `%USERPROFILE%\\Downloads\\${app.displayName}-本地会话归档-<YYYYMMDD>.zip`;
 
@@ -353,18 +570,141 @@ function generatePrompt(app) {
 
   const injectionLines = (osData.injectedComponents || []).length
     ? osData.injectedComponents.map(
-        (inj, i) => `   ${i + 1}. \`${inj.target}\`（\`${inj.action}\`）：${inj.note}`,
+        (inj, i) => `   ${i + 1}. \`${inj.target}\` (${inj.action}): ${inj.note}`,
       )
-    : ['   - 只读检索 `~/.agents/skills`、`~/.codex/hooks.json`、`~/.claude/settings.json`、`~/.gemini/config/hooks.json` 是否存在目标应用写入的条目。'];
+    : [
+        isEn
+          ? '   - Read-only inspect `~/.agents/skills`, `~/.codex/hooks.json`, `~/.claude/settings.json`, and `~/.gemini/config/hooks.json` for entries added by the target app.'
+          : '   - 只读检索 `~/.agents/skills`、`~/.codex/hooks.json`、`~/.claude/settings.json`、`~/.gemini/config/hooks.json` 是否存在目标应用写入的条目。',
+      ];
 
   const protectedLines = (osData.protectedPaths || []).length
     ? osData.protectedPaths
-    : ['包含 `.git` 的用户代码仓库/worktree、OAuth/API 凭据与无关第三方脚本'];
+    : [
+        isEn
+          ? 'User Git repositories/worktrees, OAuth/API credentials, and unrelated helper scripts'
+          : '包含 `.git` 的用户代码仓库/worktree、OAuth/API 凭据与无关第三方脚本',
+      ];
 
   const verifyLines = (osData.verifyCommands || []).length
     ? osData.verifyCommands
     : [`pgrep -fl -i '${app.id}'`];
 
+  const sep = isEn ? ', ' : '、';
+
+  if (isEn) {
+    if (state.mode === 'audit') {
+      return [
+        `Act as a local read-only forensics assistant and perform a complete ecosystem leftover audit for **${app.displayName}** (id: \`${app.id}\`) on my **${osName}** machine.`,
+        `**Strictly Read-Only**: Inspect and summarize only. Do NOT delete, move, or modify any files, registry keys, configs, or processes.`,
+        '',
+        `1. **Reference Latest Dossier (Optional)**: If network access is permitted, cross-check \`${app.id}\` in \`${V2_DOSSIERS_URL}\` (or \`${SITE_BASE}data/dossiers.json\`); otherwise inspect strictly from local evidence.`,
+        `2. **Verify App & Package Sources**:`,
+        `   - Expected identifiers: ${identSummary.length ? identSummary.map((x) => `\`${x}\``).join(sep) : app.displayName}`,
+        `3. **Check Running Processes & Background Daemons**:`,
+        `   - Process keywords: ${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join(sep)}`,
+        `   - Background entries (${state.os === 'macos' ? 'LaunchAgent/Daemon' : 'Scheduled Tasks / Services'}): ${(state.os === 'macos' ? osData.launchdPatterns : osData.servicePatterns)?.join(sep) || app.id}`,
+        `4. **Inventory Sessions, App Data, Caches & Symlinks**:`,
+        `   - Key directories: ${uniquePaths.length ? uniquePaths.map((x) => `\`${x}\``).join(sep) : 'Standard app data & cache directories'}`,
+        `   - Report file counts, disk sizes, last-modified timestamps, and external symlinks (never follow symlinks into external user projects).`,
+        `5. **Check Cross-Agent Injections & Safety Redlines**:`,
+        ...injectionLines,
+        `   - **Never-Delete Redlines**: ${protectedLines.map((x) => `\`${x}\``).join('; ')}`,
+        `6. **Output Format**: Summarize across 6 tables ("Main App / Packages", "Background Daemons", "Local Sessions & Memory", "Cross-Agent Injections", "Caches & Preferences", "Protected Skips") plus estimated archive size.`,
+      ].join('\n');
+    }
+
+    if (state.mode === 'backup') {
+      return [
+        `Archive local sessions and critical configs for **${app.displayName}** (id: \`${app.id}\`) on **${osName}** ONLY. **Do NOT delete any source files or uninstall the app.**`,
+        '',
+        `1. **Consistency Guard**:`,
+        `   - Check for active processes writing SQLite (WAL/SHM): ${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join(sep)}. Pause cleanly or use SQLite online backup / consistent snapshot if active.`,
+        `2. **Paths to Export**:`,
+        `   - Local sessions & memory: ${(osData.sessionPaths || []).length ? osData.sessionPaths.map((x) => `\`${x}\``).join(sep) : 'Application chat history, databases, and memory stores'}`,
+        `   - Key configs (exclude heavy Cache/GPUCache/logs).`,
+        `3. **Archive Destination & Verification**:`,
+        state.options.archiveOwn
+          ? `   - AI Cleaner unified archive directory: \`${backupRoot}${app.id}-sessions-<YYYYMMDD-HHMMSS>.zip\` with \`manifest.json\` recording each entry's \`originalPath\` and \`sha256\`.`
+          : '   - Write standard archive manifest and SHA-256 checksums.',
+        state.options.exportDownloads
+          ? `   - Also export a portable session-only archive to Downloads: \`${downloadsExport}\`.`
+          : '   - Do not output an extra copy to Downloads.',
+        `4. **Integrity Check**: Verify ZIP integrity (\`unzip -t\` / SHA-256 verification) and report total file count, archive size, and path mappings.`,
+      ].join('\n');
+    }
+
+    if (state.mode === 'restore') {
+      return [
+        `Safely verify and restore **${app.displayName}** (id: \`${app.id}\`, OS: ${osName}) from the AI Cleaner unified archive directory. Strictly follow: "Full-archive SHA-256 verification first -> non-destructive extraction by default -> .pre-restore safety backup before any in-place write".`,
+        '',
+        `1. **Locate Target Archive**:`,
+        state.os === 'macos'
+          ? `   - If AI Cleaner CLI is installed, run: \`"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups\`; otherwise inspect ZIP files matching \`${app.displayName}\` / \`${app.id}\` under \`${backupRoot}\`.`
+          : `   - List matching ZIP archives for \`${app.displayName}\` / \`${app.id}\` under \`${backupRoot}\` (newest first).`,
+        `2. **Per-File SHA-256 Verification (Write NOTHING before verification passes)**:`,
+        state.os === 'macos'
+          ? `   - Run \`"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" verify "<archive.zip>"\` or verify every entry's \`sha256\` and byte length from \`manifest.json\`.`
+          : `   - Verify every entry's \`sha256\` and byte size via \`manifest.json\` (or the Desktop App Restore view).`,
+        `3. **Select Restore Mode**:`,
+        `   - **Mode A (Recommended · Isolated Restore, never overwrites existing files)**: Extract all or filtered files (e.g. \`hooks.json\` or \`sessions\`) into a clean folder under \`${restoreRoot}\`:\n     - CLI (macOS): \`"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore "<archive.zip>"\` (append \`--only hooks.json\` to filter).`,
+        `   - **Mode B (In-Place Rollback, ONLY when explicitly requested)**: Write back to \`originalPath\` in \`manifest.json\` (\`schema: 2\`). Rename any existing target to \`<filename>.pre-restore.<YYYYMMDD-HHMMSS>\` first and verify zero symlink traversal:\n     - CLI (macOS): \`"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore "<archive.zip>" --only hooks.json --in-place --confirm\``,
+        `4. **Report**: Summarize verified file count, restored paths, and any \`.pre-restore\` backups created.`,
+      ].join('\n');
+    }
+
+    // Full mode (English)
+    const lines = [
+      `Act as a local system cleanup and digital forensics assistant to safely and thoroughly uninstall **${app.displayName}** (id: \`${app.id}\`) on my **${osName}** machine following: "Audit -> Stop Processes -> Archive & Verify -> Deep Uninstall -> Zero-Leftover Verification". Execute step by step:`,
+      '',
+      `### 1. Read-Only Audit & Protection Redlines (Do NOT delete anything yet)`,
+      `- **Reference Dossier**: (If online) \`${V2_DOSSIERS_URL}\` or \`${SITE_BASE}prompts/${app.id}.md\``,
+      `- **Install & Package IDs**: ${identSummary.length ? identSummary.map((x) => `\`${x}\``).join(sep) : app.displayName}`,
+      `- **Target Paths**: ${uniquePaths.length ? uniquePaths.map((x) => `\`${x}\``).join(sep) : 'Main binary, Application Support/AppData, Caches, Preferences'}`,
+    ];
+
+    if (state.options.protectGit) {
+      lines.push(
+        `- **Never-Delete Redlines (skip and report explicitly)**: ${protectedLines.join('; ')}. If a directory contains \`.git\` or personal agent scripts/credentials, **NEVER delete it**.`,
+      );
+    }
+
+    lines.push(
+      '',
+      `### 2. Stop Processes & Background Daemons (Prevent DB corruption & respawn)`,
+      state.os === 'macos'
+        ? `- Stop running processes (${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join(sep)}), inspect \`~/Library/LaunchAgents\`, \`/Library/LaunchAgents\`, \`/Library/LaunchDaemons\` matching \`${(osData.launchdPatterns || [app.id]).join(' / ')}\`, and run \`launchctl bootout\` first.`
+        : `- Stop processes (${(osData.processes || [app.displayName]).map((x) => `\`${x}\``).join(sep)}), and inspect Scheduled Tasks / Windows Services matching \`${(osData.servicePatterns || [app.id]).join(' / ')}\`.`,
+      '',
+      `### 3. Unified Archive & SHA-256 Verification (Must pass before deletion)`,
+      state.options.archiveOwn
+        ? `- Preserve original path mappings for every file to be removed or patched (including dotfiles, LaunchAgents, CLI targets, and original host configs) inside AI Cleaner's unified backup directory:\n  - \`${backupRoot}${app.id}-<YYYYMMDD-HHMMSS>.zip\`\n  - Write \`manifest.json\` (\`originalPath\` + \`sha256\`) and verify ZIP integrity.`
+        : `- Create and verify a local backup ZIP before removing or editing any file.`,
+      state.options.exportDownloads
+        ? `- If local sessions, SQLite history DBs, or bot memories exist, also export a clean session-only archive to: \`${downloadsExport}\`.`
+        : `- Keep sessions inside the unified archive above without creating an extra Downloads copy.`,
+      '',
+      `### 4. Uninstall Main App, Package Managers & CLI Symlinks`,
+      state.os === 'macos'
+        ? `- After archive verification passes, remove the app (${(osData.appPaths || [`/Applications/${app.displayName}.app`]).map((x) => `\`${x}\``).join(sep)}); ${app.npm?.length ? `run \`npm uninstall -g ${app.npm.join(' ')}\` if present; ` : ''}remove leftover CLI symlinks (${(osData.cliSymlinks || []).length ? osData.cliSymlinks.join(sep) : '/usr/local/bin, /opt/homebrew/bin, ~/.local/bin'}).`
+        : `- After archive verification passes, run the official uninstaller (${identSummary.join(sep) || app.displayName}) and clear stale shortcuts.`,
+      '',
+      `### 5. ${state.options.surgicalPatch ? 'Surgically Strip Cross-Agent Injections' : 'Inspect Cross-Agent Injections (Report before editing)'}`,
+      ...injectionLines,
+      state.options.surgicalPatch
+        ? `- **Strict Rule**: For shared files (\`hooks.json\`, \`settings.json\`, \`config.toml\`), archive them in Step 3 first, then parse JSON/TOML to **remove ONLY entries belonging to ${app.displayName}** and validate syntax immediately. Never delete the whole shared file.`
+        : `- Identify and archive injected entries only; ask me before modifying shared configs.`,
+      '',
+      `### 6. Clean Remaining Leftovers & Run Zero-Leftover Verification`,
+      `- Clean leftover caches, \`HTTPStorages\`, \`Preferences\` (\`ByHost\`), broken \`Singleton*\` symlinks, and empty parent directories (never traverse external symlinks).`,
+      `- Run these verification commands and include raw output in your final report:`,
+      ...verifyLines.map((cmd) => `  - \`${cmd}\``),
+      `- Final summary: archive path & verification status, session export path, removed item counts, protected skips, and zero-leftover check results.`,
+    );
+    return lines.join('\n');
+  }
+
+  // Chinese prompts (original comprehensive phrasing)
   if (state.mode === 'audit') {
     return [
       `请作为本机只读取证与诊断助手，对我当前 **${osName}** 上的 **${app.displayName}**（id: \`${app.id}\`）执行一次完整的生态残留盘点。`,
@@ -425,7 +765,7 @@ function generatePrompt(app) {
     ].join('\n');
   }
 
-  // Full mode
+  // Full mode (Chinese)
   const lines = [
     `请作为本机系统清理与安全取证助手，对我当前 **${osName}** 上的 **${app.displayName}**（id: \`${app.id}\`）执行“先盘点、先停进程、先归档校验、再抽丝剥茧卸载、最后零残留核验”的完整卸载。请按以下顺序逐步执行并汇报结果：`,
     '',
@@ -480,9 +820,9 @@ function generatePrompt(app) {
 function renderAppSelect() {
   const filtered = getFilteredApps();
   const buckets = [
-    { label: '高侵入 · 跨 Agent 注入', items: filtered.filter((a) => a.riskLevel === 'high') },
-    { label: '桌面端与 IDE', items: filtered.filter((a) => a.riskLevel !== 'high' && (a.category === 'agent-desktop' || a.category === 'ide')) },
-    { label: 'CLI 与辅助工具', items: filtered.filter((a) => a.riskLevel !== 'high' && a.category !== 'agent-desktop' && a.category !== 'ide') },
+    { label: t('bucketHigh'), items: filtered.filter((a) => a.riskLevel === 'high') },
+    { label: t('bucketDesktop'), items: filtered.filter((a) => a.riskLevel !== 'high' && (a.category === 'agent-desktop' || a.category === 'ide')) },
+    { label: t('bucketCli'), items: filtered.filter((a) => a.riskLevel !== 'high' && a.category !== 'agent-desktop' && a.category !== 'ide') },
   ];
 
   const html = buckets
@@ -495,7 +835,7 @@ function renderAppSelect() {
     )
     .join('');
 
-  const customGroup = '<optgroup label="自定义"><option value="custom">+ 自定义任意应用…</option></optgroup>';
+  const customGroup = `<optgroup label="${escapeHtml(t('bucketCustomGroup'))}"><option value="custom">${escapeHtml(t('customOptionLabel'))}</option></optgroup>`;
   els.appSelect.innerHTML = html + customGroup;
 
   if (state.isCustom) {
@@ -521,7 +861,7 @@ function fillList(el, items, emptyText) {
 function renderDossierCards(app) {
   const isMac = state.os === 'macos';
   const osData = isMac ? app.macos : app.windows;
-  els.dossierHeading.textContent = `查看 ${app.displayName} · ${isMac ? 'macOS' : 'Windows'} 生态档案明细`;
+  els.dossierHeading.textContent = t('dossierHeading', app.displayName, isMac ? 'macOS' : 'Windows');
 
   const identItems = isMac
     ? [
@@ -534,41 +874,41 @@ function renderDossierCards(app) {
         ...(osData.installHints || []),
         ...(app.msix || []).map((x) => `MSIX: ${x}`),
         ...(app.npm || []).map((x) => `npm: ${x}`),
-        ...(osData.envOverrides || []).map((x) => `环境变量: ${x}`),
+        ...(osData.envOverrides || []).map((x) => `${t('labelEnv')}: ${x}`),
       ];
-  fillList(els.cardIdent, identItems, '按实际安装路径或包管理器匹配');
+  fillList(els.cardIdent, identItems, t('emptyIdent'));
 
   const procItems = isMac
     ? [
-        ...(osData.processes || []).map((x) => `进程: ${x}`),
+        ...(osData.processes || []).map((x) => `${t('labelProc')}: ${x}`),
         ...(osData.launchdPatterns || []).map((x) => `Launchd: ${x}`),
       ]
     : [
-        ...(osData.processes || []).map((x) => `进程: ${x}`),
-        ...(osData.servicePatterns || []).map((x) => `服务/计划任务: ${x}`),
+        ...(osData.processes || []).map((x) => `${t('labelProc')}: ${x}`),
+        ...(osData.servicePatterns || []).map((x) => `${t('labelService')}: ${x}`),
       ];
-  fillList(els.cardProcess, procItems, '暂无已知常驻后台项，卸载前仍建议按名称检索进程');
+  fillList(els.cardProcess, procItems, t('emptyProc'));
 
-  fillList(els.cardSessions, osData.sessionPaths || [], '暂无已知独立会话目录（清理前仍会扫盘确认）');
+  fillList(els.cardSessions, osData.sessionPaths || [], t('emptySessions'));
 
   const injList = osData.injectedComponents || [];
   if (!injList.length) {
-    els.cardInjected.innerHTML = '<li class="empty-note">暂无已知跨 Agent 注入条目；提示词仍保留 ~/.agents/skills、hooks.json 安全检查</li>';
+    els.cardInjected.innerHTML = `<li class="empty-note">${escapeHtml(t('emptyInjected'))}</li>`;
   } else {
     els.cardInjected.innerHTML = injList
       .map(
         (inj) =>
-          `<li><code>${escapeHtml(inj.target)}</code> — <strong>${escapeHtml(inj.action)}</strong>：${escapeHtml(inj.note)}</li>`,
+          `<li><code>${escapeHtml(inj.target)}</code> — <strong>${escapeHtml(inj.action)}</strong>: ${escapeHtml(inj.note)}</li>`,
       )
       .join('');
   }
 
   const dataItems = [...new Set([...(osData.dataPaths || []), ...(osData.cachePaths || [])])];
-  fillList(els.cardData, dataItems, '标准用户数据与缓存目录');
+  fillList(els.cardData, dataItems, t('emptyData'));
 
   const protItems = osData.protectedPaths || [];
   if (!protItems.length) {
-    els.cardProtected.innerHTML = '<li class="empty-note">保护用户源码 Git 仓库、API 凭据及多 Agent 共享配置</li>';
+    els.cardProtected.innerHTML = `<li class="empty-note">${escapeHtml(t('emptyProtected'))}</li>`;
   } else {
     els.cardProtected.innerHTML = protItems.map((p) => `<li>${escapeHtml(p)}</li>`).join('');
   }
@@ -585,7 +925,14 @@ function renderModeControls(app) {
     if (allowed) visibleToggles += 1;
   }
   els.togglesRow.hidden = visibleToggles === 0;
-  els.btnCopyPrompt.textContent = MODE_CTA_LABELS[state.mode] || MODE_CTA_LABELS.full;
+
+  const ctaKeyMap = {
+    full: 'ctaFull',
+    audit: 'ctaAudit',
+    backup: 'ctaBackup',
+    restore: 'ctaRestore',
+  };
+  els.btnCopyPrompt.textContent = t(ctaKeyMap[state.mode] || 'ctaFull');
 
   const isRestore = state.mode === 'restore';
   const showAux = isRestore || state.mode === 'full' || state.mode === 'audit';
@@ -597,17 +944,17 @@ function renderModeControls(app) {
     const isMac = state.os === 'macos';
     const backupDir = isMac ? '~/Library/Application Support/AI Cleaner/Backups/' : '%LOCALAPPDATA%\\AI Cleaner\\Backups\\';
     const restoreDir = isMac ? '~/Library/Application Support/AI Cleaner/Restored/' : '%LOCALAPPDATA%\\AI Cleaner\\Restored\\';
-    els.auxTitle.textContent = '本地归档位置与 CLI 快捷恢复';
-    els.auxDesc.innerHTML = `归档：<code>${escapeHtml(backupDir)}</code> ｜ 安全恢复：<code>${escapeHtml(restoreDir)}</code>`;
+    els.auxTitle.textContent = t('auxRestoreTitle');
+    els.auxDesc.innerHTML = t('auxRestoreDesc', escapeHtml(backupDir), escapeHtml(restoreDir));
     els.auxCode.className = 'mono-strip';
     els.auxCode.textContent = buildRestoreQuickCommand(app);
-    els.btnCopyAux.textContent = '复制恢复命令';
+    els.btnCopyAux.textContent = t('copyRestoreCmd');
   } else if (state.mode === 'full' || state.mode === 'audit') {
-    els.auxTitle.textContent = '无需 AI Agent · 一行本机只读体检命令';
-    els.auxDesc.textContent = '纯只读命令：不删除或修改任何文件，直接扫描进程、自启项、目录体积与注入引用';
+    els.auxTitle.textContent = t('auxAuditTitle');
+    els.auxDesc.textContent = t('auxAuditDesc');
     els.auxCode.className = 'mono-strip dark';
     els.auxCode.textContent = buildOneLinerAudit(app);
-    els.btnCopyAux.textContent = '复制体检命令';
+    els.btnCopyAux.textContent = t('copyAuditCmd');
   }
 
   els.verifyCard.hidden = isRestore || state.mode === 'backup';
@@ -617,6 +964,71 @@ function renderModeControls(app) {
     state.lastDossierMode = state.mode;
     els.dossierDetails.open = state.mode === 'audit';
   }
+}
+
+function renderSyncStatus() {
+  if (state.loadFailed) {
+    els.syncPill.className = 'sync-pill fallback';
+    els.syncText.textContent = t('syncFailed');
+    return;
+  }
+  if (state.v2Synced || state.liveRevision) {
+    els.syncPill.className = 'sync-pill ok';
+    const parts = [];
+    if (state.v2Synced) parts.push(`v2 (${state.v2AppCount})`);
+    if (state.liveRevision) parts.push(`Rev ${state.liveRevision}`);
+    els.syncText.textContent = parts.join(' · ');
+    els.dossierSub.textContent = t('dossierSubLive', state.v2Synced, state.liveRevision, state.liveMergedCount);
+  } else if (state.apps.length > 0) {
+    els.syncPill.className = 'sync-pill fallback';
+    els.syncText.textContent = t('syncBuiltin', state.apps.length);
+    els.dossierSub.textContent = t('dossierSubDefault');
+  } else {
+    els.syncText.textContent = t('syncing');
+    els.dossierSub.textContent = t('dossierSubDefault');
+  }
+}
+
+function applyStaticLocale() {
+  document.title = t('pageTitle');
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) metaDesc.setAttribute('content', t('metaDesc'));
+
+  els.i18nNodes.forEach((node) => {
+    const key = node.dataset.i18n;
+    if (key) node.textContent = t(key);
+  });
+
+  if (els.syncPill) els.syncPill.setAttribute('title', t('syncTitle'));
+  if (els.appSelect) els.appSelect.setAttribute('aria-label', t('appSelectAria'));
+  if (els.searchInput) {
+    els.searchInput.placeholder = t('searchPlaceholder', state.apps.length || 23);
+    els.searchInput.setAttribute('aria-label', t('searchAria'));
+  }
+  if (els.osSelect) els.osSelect.setAttribute('aria-label', t('osAria'));
+
+  if (els.customName) {
+    els.customName.placeholder = t('customNamePlaceholder');
+    if (!state.custom.name) {
+      els.customName.value = t('customDefaultName');
+    }
+  }
+  if (els.customIdent) els.customIdent.placeholder = t('customIdentPlaceholder');
+
+  if (els.btnLang) {
+    els.btnLang.textContent = t('langBtn');
+    els.btnLang.setAttribute('aria-label', t('langAria'));
+  }
+  if (els.btnTheme && prefs) {
+    const isDark = prefs.getTheme() === 'dark';
+    els.btnTheme.setAttribute('aria-label', isDark ? t('themeToLightAria') : t('themeToDarkAria'));
+  }
+
+  if (state.apps.length > 0 && els.footerBuildInfo) {
+    els.footerBuildInfo.textContent = t('footerBuildInfo', state.apps.length, state.generatedAt ? state.generatedAt.slice(0, 10) : '');
+  }
+
+  renderSyncStatus();
 }
 
 function renderStudio() {
@@ -639,18 +1051,25 @@ function renderStudio() {
   const mdFile = state.isCustom ? 'universal.md' : `${app.id}.md`;
   els.detailMdLink.href = `./prompts/${mdFile}`;
 
-  els.modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
+  els.modeLabels.forEach((label) => {
+    label.classList.toggle('active', label.dataset.mode === state.mode);
+  });
+  els.modeRadios.forEach((radio) => {
+    radio.checked = radio.value === state.mode;
+  });
+
   renderModeControls(app);
 
   const prompt = generatePrompt(app);
   els.promptPreview.textContent = prompt;
   const lineCount = prompt.split('\n').length;
-  els.promptMeta.textContent = `${lineCount} 行 · ${prompt.length} 字`;
+  els.promptMeta.textContent = t('promptMeta', lineCount, prompt.length);
 
   renderDossierCards(app);
 }
 
 function renderAll() {
+  applyStaticLocale();
   renderAppSelect();
   renderStudio();
 }
@@ -754,23 +1173,35 @@ async function syncLiveRules() {
       }
     }
     state.liveRevision = rev;
+    state.liveMergedCount = updatedCount + addedCount;
   }
 
   if (state.v2Synced || state.liveRevision) {
-    els.syncPill.className = 'sync-pill ok';
-    const parts = [];
-    if (state.v2Synced) parts.push(`v2 (${state.v2AppCount})`);
-    if (state.liveRevision) parts.push(`Rev ${state.liveRevision}`);
-    els.syncText.textContent = parts.join(' · ');
-    els.dossierSub.textContent = `${state.v2Synced ? 'ai-cleaner-rules v2 统一档案' : '内置档案'}${state.liveRevision ? ` + Win Rev ${state.liveRevision}（融合 ${updatedCount + addedCount} 条）` : ''}`;
     renderAll();
   } else {
-    els.syncPill.className = 'sync-pill fallback';
-    els.syncText.textContent = `内置 (${state.apps.length})`;
+    renderSyncStatus();
   }
 }
 
 function bindEvents() {
+  if (els.btnLang && prefs) {
+    els.btnLang.addEventListener('click', () => {
+      prefs.toggleLang();
+    });
+  }
+
+  if (els.btnTheme && prefs) {
+    els.btnTheme.addEventListener('click', () => {
+      prefs.toggleTheme();
+    });
+  }
+
+  if (prefs) {
+    prefs.subscribe(() => {
+      renderAll();
+    });
+  }
+
   els.appSelect.addEventListener('change', () => {
     const val = els.appSelect.value;
     if (val === 'custom') {
@@ -814,11 +1245,13 @@ function bindEvents() {
     });
   });
 
-  els.modeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.mode = btn.dataset.mode;
-      syncUrl();
-      renderStudio();
+  els.modeRadios.forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (radio.checked) {
+        state.mode = radio.value;
+        syncUrl();
+        renderStudio();
+      }
     });
   });
 
@@ -835,45 +1268,57 @@ function bindEvents() {
 
   els.btnCopyPrompt.addEventListener('click', () => {
     const app = buildActiveApp();
-    copyText(generatePrompt(app), `已复制 ${app.displayName} (${state.os} · ${state.mode}) 提示词`);
+    copyText(generatePrompt(app), t('toastCopiedPrompt', app.displayName, state.os, state.mode));
   });
 
   els.btnCopyAgentUrl.addEventListener('click', () => {
     const app = buildActiveApp();
     const promptUrl = state.isCustom ? `${SITE_BASE}prompts/universal.md` : `${SITE_BASE}prompts/${app.id}.md`;
-    const shortCmd = [
-      `请先联网读取 AI Cleaner 最新生态档案与卸载/恢复规范：`,
-      `1) ${V2_DOSSIERS_URL}`,
-      `2) ${promptUrl}`,
-      `3) ${SITE_BASE}skill/SKILL.md`,
-      `然后按照其中「${app.displayName}」在 ${state.os === 'macos' ? 'macOS' : 'Windows'} 下的完整安全规范（停进程 → 先归档校验到 AI Cleaner 自有目录 → 外科手术剔除跨 Agent 注入 → 保护 Git 工作区 → 零残留核验），为我执行模式「${state.mode}」。`,
-    ].join('\n');
-    copyText(shortCmd, '已复制 Agent 直链拉取指令');
+    const osLabel = state.os === 'macos' ? 'macOS' : 'Windows';
+    const shortCmd = currentLang() === 'en'
+      ? [
+          `Fetch the latest AI Cleaner ecosystem dossiers and safe cleanup/restore rules first:`,
+          `1) ${V2_DOSSIERS_URL}`,
+          `2) ${promptUrl}`,
+          `3) ${SITE_BASE}skill/SKILL.md`,
+          `Then execute mode "${state.mode}" for "${app.displayName}" on ${osLabel} following the full safety sequence (stop processes -> archive & verify SHA-256 -> surgically strip cross-agent injections -> protect Git workspaces -> verify zero leftovers).`,
+        ].join('\n')
+      : [
+          `请先联网读取 AI Cleaner 最新生态档案与卸载/恢复规范：`,
+          `1) ${V2_DOSSIERS_URL}`,
+          `2) ${promptUrl}`,
+          `3) ${SITE_BASE}skill/SKILL.md`,
+          `然后按照其中「${app.displayName}」在 ${osLabel} 下的完整安全规范（停进程 → 先归档校验到 AI Cleaner 自有目录 → 外科手术剔除跨 Agent 注入 → 保护 Git 工作区 → 零残留核验），为我执行模式「${state.mode}」。`,
+        ].join('\n');
+    copyText(shortCmd, t('toastCopiedAgentUrl'));
   });
 
   els.btnDownloadMd.addEventListener('click', () => {
     const app = buildActiveApp();
-    const content = `# ${app.displayName} (${state.os}) - AI Cleaner 执行提示词\n\n${generatePrompt(app)}\n`;
+    const heading = currentLang() === 'en'
+      ? `# ${app.displayName} (${state.os}) - AI Cleaner Execution Prompt`
+      : `# ${app.displayName} (${state.os}) - AI Cleaner 执行提示词`;
+    const content = `${heading}\n\n${generatePrompt(app)}\n`;
     const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${app.id}-${state.os}-${state.mode}-prompt.md`;
     a.click();
     URL.revokeObjectURL(a.href);
-    showToast(`已下载 ${a.download}`);
+    showToast(t('toastDownloadedMd', a.download));
   });
 
   els.btnCopyAux.addEventListener('click', () => {
-    const label = state.mode === 'restore' ? '恢复命令' : '只读体检命令';
-    copyText(els.auxCode.textContent, `已复制 ${state.os} ${label}`);
+    copyText(els.auxCode.textContent, t('toastCopiedAux', state.os, state.mode === 'restore'));
   });
 
   els.btnCopySkill.addEventListener('click', () => {
-    copyText(skillInstallCommand(), `已复制 ${state.os} Skill 安装命令`);
+    copyText(skillInstallCommand(), t('toastCopiedSkill', state.os));
   });
 }
 
 async function init() {
+  applyStaticLocale();
   bindEvents();
   try {
     const res = await fetch(DOSSIERS_URL, { cache: 'no-cache' });
@@ -881,13 +1326,11 @@ async function init() {
     state.apps = data.apps || [];
     state.generatedAt = data.generatedAt || '';
     applyUrlParams();
-    els.searchInput.placeholder = `筛选 ${state.apps.length} 款应用…`;
-    els.footerBuildInfo.textContent = `${state.apps.length} 款应用 · 更新于 ${state.generatedAt ? state.generatedAt.slice(0, 10) : '最新'}`;
     renderAll();
     syncLiveRules();
   } catch (err) {
-    els.syncPill.className = 'sync-pill fallback';
-    els.syncText.textContent = '加载失败';
+    state.loadFailed = true;
+    renderSyncStatus();
   }
 }
 

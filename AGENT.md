@@ -72,7 +72,7 @@ cargo build --release --locked --bins
 node scripts/build-site-data.mjs
 ```
 
-- **Pages 前端约定**：`site/index.html` 严格保持 2 个 `<button>`（`#btn-go`、`#btn-copy-skill`）与 0 个 `<select>`，`site/workbench.html` 控制在 `<= 10` 个按钮（当前 9 个），所有资源引用使用相对路径（`./...`）。
+- **Pages 前端约定**：`site/index.html` 严格保持 4 个 `<button>`（`#btn-lang`、`#btn-theme`、`#btn-go`、`#btn-copy-skill`）与 0 个 `<select>`，`site/workbench.html` 控制在 `<= 10` 个按钮（当前 7 个）；通过 `site/prefs.js` 持久化中/英语言与明/暗主题，所有资源引用使用相对路径（`./...`）。
 - **CI / CD 工作流**：
   - [`.github/workflows/macos.yml`](.github/workflows/macos.yml)：macOS 测试、打包 `.dmg` 与 CLI 归档。
   - [`.github/workflows/windows.yml`](.github/workflows/windows.yml)：Windows Rust 单元测试、构建与便携 ZIP 打包。

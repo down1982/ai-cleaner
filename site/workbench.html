@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark" data-lang="zh">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,23 @@
   <meta name="description" content="无需下载桌面端，直接获取最新 AI 应用生态档案（macOS / Windows）、安全卸载、只读体检与归档恢复提示词。">
   <link rel="icon" type="image/svg+xml" href="./assets/clasp.svg">
   <link rel="alternate icon" type="image/png" href="./assets/icon.png">
+  <script>
+    (function () {
+      try {
+        var p = new URLSearchParams(window.location.search);
+        var ut = p.get('theme');
+        var ul = p.get('lang');
+        var t = (ut === 'light' || ut === 'dark') ? ut : localStorage.getItem('ai-cleaner-theme');
+        var l = (ul === 'zh' || ul === 'en') ? ul : localStorage.getItem('ai-cleaner-lang');
+        if (t !== 'light' && t !== 'dark') t = 'dark';
+        if (l !== 'zh' && l !== 'en') l = ((navigator.language || '').toLowerCase().indexOf('zh') !== -1) ? 'zh' : 'en';
+        var r = document.documentElement;
+        r.dataset.theme = t;
+        r.dataset.lang = l;
+        r.lang = l === 'zh' ? 'zh-CN' : 'en';
+      } catch (_e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -24,11 +41,21 @@
       </div>
 
       <nav class="top-links" aria-label="快捷入口">
-        <button type="button" id="btn-copy-skill" class="top-btn">复制 Skill</button>
-        <a href="./">首页</a>
-        <a href="./data/dossiers.json" target="_blank" rel="noopener">档案 JSON</a>
+        <button type="button" id="btn-copy-skill" class="top-btn" data-i18n="copySkill">复制 Skill</button>
+        <a href="./" data-i18n="navHome">首页</a>
+        <a href="./data/dossiers.json" target="_blank" rel="noopener" data-i18n="navDossiers">档案 JSON</a>
         <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener">下载桌面端</a>
+        <a href="https://github.com/down1982/ai-cleaner/releases" target="_blank" rel="noopener" data-i18n="navDesktop">下载桌面端</a>
+        <button type="button" id="btn-lang" class="top-util-btn" aria-label="Switch language">EN</button>
+        <button type="button" id="btn-theme" class="top-util-btn top-icon-btn" aria-label="切换浅色主题">
+          <svg class="icon-sun" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35" />
+            <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.15 1.15M11.45 11.45l1.15 1.15M12.6 3.4l-1.15 1.15M4.55 11.45L3.4 12.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.1 10.2A5.5 5.5 0 0 1 5.8 2.9a5.6 5.6 0 1 0 7.3 7.3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+          </svg>
+        </button>
       </nav>
     </div>
   </header>
@@ -52,21 +79,21 @@
         </div>
         <p id="detail-summary" class="app-summary-text"></p>
       </div>
-      <a id="detail-md-link" class="md-link" href="./prompts/orca.md" target="_blank" rel="noopener">原始 .md ↗</a>
+      <a id="detail-md-link" class="md-link" href="./prompts/orca.md" target="_blank" rel="noopener" data-i18n="rawMd">原始 .md ↗</a>
     </section>
 
     <section id="custom-form" class="custom-panel" hidden>
       <div class="custom-grid">
         <label>
-          <span>目标应用名称 *</span>
-          <input id="custom-name" type="text" placeholder="例如：RayCast / Notion" value="自定义目标应用">
+          <span data-i18n="customNameLabel">目标应用名称 *</span>
+          <input id="custom-name" type="text" placeholder="例如：Raycast / Notion" value="自定义目标应用">
         </label>
         <label>
-          <span>Bundle ID / npm 包（可选）</span>
+          <span data-i18n="customIdentLabel">Bundle ID / npm 包（可选）</span>
           <input id="custom-ident" type="text" placeholder="com.example.app 或 @scope/cli">
         </label>
         <label>
-          <span>已知数据路径（可选）</span>
+          <span data-i18n="customPathsLabel">已知数据路径（可选）</span>
           <input id="custom-paths" type="text" placeholder="~/Library/Application Support/Example">
         </label>
       </div>
@@ -74,11 +101,23 @@
 
     <section class="studio-card" aria-label="提示词生成工作台">
       <div class="studio-top">
-        <div class="segmented" role="group" aria-label="执行模式">
-          <button type="button" class="seg-btn active" data-mode="full">卸载</button>
-          <button type="button" class="seg-btn" data-mode="audit">体检</button>
-          <button type="button" class="seg-btn" data-mode="backup">备份会话</button>
-          <button type="button" class="seg-btn" data-mode="restore">恢复归档</button>
+        <div class="segmented" role="radiogroup" aria-label="执行模式">
+          <label class="seg-btn active" data-mode="full">
+            <input type="radio" name="wb-mode" value="full" checked>
+            <span data-i18n="modeFull">卸载</span>
+          </label>
+          <label class="seg-btn" data-mode="audit">
+            <input type="radio" name="wb-mode" value="audit">
+            <span data-i18n="modeAudit">体检</span>
+          </label>
+          <label class="seg-btn" data-mode="backup">
+            <input type="radio" name="wb-mode" value="backup">
+            <span data-i18n="modeBackup">备份会话</span>
+          </label>
+          <label class="seg-btn" data-mode="restore">
+            <input type="radio" name="wb-mode" value="restore">
+            <span data-i18n="modeRestore">恢复归档</span>
+          </label>
         </div>
         <span id="prompt-meta" class="prompt-meta">0 行 · 0 字</span>
       </div>
@@ -86,19 +125,19 @@
       <div id="toggles-row" class="toggles-row">
         <label class="toggle-item" data-modes="full backup">
           <input type="checkbox" id="opt-archive-own" checked>
-          <span>归档至自有目录</span>
+          <span data-i18n="optArchiveOwn">归档至自有目录</span>
         </label>
         <label class="toggle-item" data-modes="full backup">
           <input type="checkbox" id="opt-export-downloads" checked>
-          <span>导出会话到下载</span>
+          <span data-i18n="optExportDownloads">导出会话到下载</span>
         </label>
         <label class="toggle-item" data-modes="full">
           <input type="checkbox" id="opt-surgical-patch" checked>
-          <span>修补跨 Agent 注入</span>
+          <span data-i18n="optSurgicalPatch">修补跨 Agent 注入</span>
         </label>
         <label class="toggle-item" data-modes="full">
           <input type="checkbox" id="opt-protect-git" checked>
-          <span>保护 Git 与凭据</span>
+          <span data-i18n="optProtectGit">保护 Git 与凭据</span>
         </label>
       </div>
 
@@ -106,8 +145,8 @@
 
       <div class="cta-row">
         <button type="button" id="btn-copy-prompt" class="btn-primary">一键复制完整卸载提示词</button>
-        <button type="button" id="btn-copy-agent-url" class="btn-secondary">复制直链</button>
-        <button type="button" id="btn-download-md" class="btn-secondary">下载 .md</button>
+        <button type="button" id="btn-copy-agent-url" class="btn-secondary" data-i18n="copyAgentUrl">复制直链</button>
+        <button type="button" id="btn-download-md" class="btn-secondary" data-i18n="downloadMd">下载 .md</button>
       </div>
     </section>
 
@@ -117,7 +156,7 @@
           <div id="aux-title" class="aux-title">本地归档位置与 CLI 快捷恢复</div>
           <div id="aux-desc" class="aux-desc"></div>
         </div>
-        <button type="button" id="btn-copy-aux" class="btn-secondary">复制命令</button>
+        <button type="button" id="btn-copy-aux" class="btn-secondary" data-i18n="copyCmd">复制命令</button>
       </div>
       <pre id="aux-code" class="mono-strip"></pre>
     </section>
@@ -131,38 +170,38 @@
       <div class="dossier-body">
         <div class="dossier-grid">
           <article class="info-card">
-            <h4>识别标识与安装入口</h4>
+            <h4 data-i18n="cardIdentTitle">识别标识与安装入口</h4>
             <ul id="card-ident" class="info-list"></ul>
           </article>
 
           <article class="info-card">
-            <h4>进程与后台驻留项</h4>
+            <h4 data-i18n="cardProcessTitle">进程与后台驻留项</h4>
             <ul id="card-process" class="info-list"></ul>
           </article>
 
           <article class="info-card accent-teal">
-            <h4>本地会话与记忆目录</h4>
+            <h4 data-i18n="cardSessionsTitle">本地会话与记忆目录</h4>
             <ul id="card-sessions" class="info-list"></ul>
           </article>
 
           <article class="info-card accent-danger">
-            <h4>跨 Agent 注入与外科手术修补</h4>
+            <h4 data-i18n="cardInjectedTitle">跨 Agent 注入与外科手术修补</h4>
             <ul id="card-injected" class="info-list"></ul>
           </article>
 
           <article class="info-card">
-            <h4>应用数据、缓存与残留路径</h4>
+            <h4 data-i18n="cardDataTitle">应用数据、缓存与残留路径</h4>
             <ul id="card-data" class="info-list"></ul>
           </article>
 
           <article class="info-card accent-warn">
-            <h4>防误删保护红线</h4>
+            <h4 data-i18n="cardProtectedTitle">防误删保护红线</h4>
             <ul id="card-protected" class="info-list"></ul>
           </article>
         </div>
 
         <article id="verify-card" class="info-card">
-          <h4>卸载后零残留核验命令</h4>
+          <h4 data-i18n="cardVerifyTitle">卸载后零残留核验命令</h4>
           <pre id="card-verify" class="mono-strip dark"></pre>
         </article>
       </div>
@@ -172,16 +211,16 @@
   <footer class="footer">
     <div class="footer-inner">
       <div class="footer-links">
-        <span>Agent 直连：</span>
-        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener">v2 云端档案</a>
+        <span data-i18n="footerPrefix">Agent 直连：</span>
+        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener" data-i18n="footerV2">v2 云端档案</a>
         <span>·</span>
-        <a href="./data/dossiers.json" target="_blank" rel="noopener">本地 JSON</a>
+        <a href="./data/dossiers.json" target="_blank" rel="noopener" data-i18n="footerLocalJson">本地 JSON</a>
         <span>·</span>
         <a href="./skill/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
         <span>·</span>
         <a href="./llms.txt" target="_blank" rel="noopener">llms.txt</a>
         <span>·</span>
-        <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener">投稿新档案</a>
+        <a id="nav-submit-dossier" href="https://github.com/down1982/ai-cleaner/issues/new?title=%5BDossier%5D+%E6%96%B0%E5%A2%9E%E5%BA%94%E7%94%A8%E7%94%9F%E6%80%81%E6%A1%A3%E6%A1%88&body=%E5%BA%94%E7%94%A8%E5%90%8D%E7%A7%B0%EF%BC%9A%0ABundle+ID+%2F+npm+%2F+Win32%EF%BC%9A%0A%E5%B7%B2%E5%8F%91%E7%8E%B0%E6%AE%8B%E7%95%99%E6%88%96%E6%B3%A8%E5%85%A5%E8%B7%AF%E5%BE%84%EF%BC%9A%0A" target="_blank" rel="noopener" data-i18n="footerSubmit">投稿新档案</a>
       </div>
       <span id="footer-build-info" class="footer-meta">加载中…</span>
     </div>
@@ -189,6 +228,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="./prefs.js"></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

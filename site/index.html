@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark" data-lang="zh">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,11 +10,39 @@
     if (/[?&](app|mode)=/.test(window.location.search)) {
       window.location.replace('./workbench.html' + window.location.search + window.location.hash);
     }
+    (function () {
+      try {
+        var p = new URLSearchParams(window.location.search);
+        var ut = p.get('theme');
+        var ul = p.get('lang');
+        var t = (ut === 'light' || ut === 'dark') ? ut : localStorage.getItem('ai-cleaner-theme');
+        var l = (ul === 'zh' || ul === 'en') ? ul : localStorage.getItem('ai-cleaner-lang');
+        if (t !== 'light' && t !== 'dark') t = 'dark';
+        if (l !== 'zh' && l !== 'en') l = ((navigator.language || '').toLowerCase().indexOf('zh') !== -1) ? 'zh' : 'en';
+        var r = document.documentElement;
+        r.dataset.theme = t;
+        r.dataset.lang = l;
+        r.lang = l === 'zh' ? 'zh-CN' : 'en';
+      } catch (_e) {}
+    })();
   </script>
   <link rel="stylesheet" href="./home.css" />
 </head>
 <body>
   <div class="stage">
+    <header class="utility-bar">
+      <button id="btn-lang" type="button" class="util-btn" aria-label="Switch language">EN</button>
+      <button id="btn-theme" type="button" class="util-btn util-icon-btn" aria-label="切换浅色主题">
+        <svg class="icon-sun" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35" />
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.15 1.15M11.45 11.45l1.15 1.15M12.6 3.4l-1.15 1.15M4.55 11.45L3.4 12.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.1 10.2A5.5 5.5 0 0 1 5.8 2.9a5.6 5.6 0 1 0 7.3 7.3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </header>
+
     <main class="instrument">
       <div class="brand-lockup">
         <div class="logo-badge">
@@ -23,7 +51,7 @@
         <span class="monogram">AI CLEANER</span>
       </div>
 
-      <h1>给 AI 生态做减法</h1>
+      <h1 data-i18n="h1">给 AI 生态做减法</h1>
 
       <div class="command-shell">
         <svg class="reticle" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -44,7 +72,7 @@
         />
         <kbd class="kbd-hint" aria-hidden="true">/</kbd>
         <button id="btn-go" type="button" class="btn-go">
-          <span>进入</span>
+          <span data-i18n="go">进入</span>
           <span class="arrow" aria-hidden="true">→</span>
         </button>
         <div id="cmd-menu" class="cmd-menu" role="listbox" aria-label="目标应用列表" hidden></div>
@@ -53,19 +81,19 @@
       <fieldset class="mode-detents" aria-label="清理模式">
         <label class="detent">
           <input type="radio" name="mode" value="full" checked />
-          <span>彻底卸载</span>
+          <span data-i18n="modeFull">彻底卸载</span>
         </label>
         <label class="detent">
           <input type="radio" name="mode" value="audit" />
-          <span>仅扫描</span>
+          <span data-i18n="modeAudit">仅扫描</span>
         </label>
         <label class="detent">
           <input type="radio" name="mode" value="backup" />
-          <span>打包归档</span>
+          <span data-i18n="modeBackup">打包归档</span>
         </label>
         <label class="detent">
           <input type="radio" name="mode" value="restore" />
-          <span>恢复</span>
+          <span data-i18n="modeRestore">恢复</span>
         </label>
       </fieldset>
     </main>
@@ -73,9 +101,9 @@
     <footer class="whisper">
       <span id="home-sync" class="sync-pill">本地档案</span>
       <div class="whisper-actions">
-        <button id="btn-copy-skill" type="button" class="whisper-btn">复制 Skill</button>
-        <a href="https://github.com/down1982/ai-cleaner/releases/latest" target="_blank" rel="noopener">桌面端</a>
-        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener">档案 JSON</a>
+        <button id="btn-copy-skill" type="button" class="whisper-btn" data-i18n="copySkill">复制 Skill</button>
+        <a href="https://github.com/down1982/ai-cleaner/releases/latest" target="_blank" rel="noopener" data-i18n="desktop">桌面端</a>
+        <a href="https://down1982.github.io/ai-cleaner-rules/v2/dossiers/latest.json" target="_blank" rel="noopener" data-i18n="dossiers">档案 JSON</a>
         <a href="https://github.com/down1982/ai-cleaner" target="_blank" rel="noopener">GitHub</a>
       </div>
     </footer>
@@ -83,6 +111,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="./prefs.js"></script>
   <script src="./home.js"></script>
 </body>
 </html>

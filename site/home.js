@@ -3,8 +3,64 @@ const LIVE_V2_URL = 'https://down1982.github.io/ai-cleaner-rules/v2/dossiers/lat
 const SKILL_URL = 'https://down1982.github.io/ai-cleaner/skill/SKILL.md';
 const CURATED_IDS = ['orca', 'codex', 'claude', 'antigravity', 'cursor', 'openclaw'];
 
+const HOME_I18N = {
+  zh: {
+    title: 'AI Cleaner — 给 AI 生态做减法',
+    h1: '给 AI 生态做减法',
+    placeholder: '输入或选择应用（如 Orca、Codex、Raycast）',
+    inputAria: '目标应用',
+    menuAria: '目标应用列表',
+    modeGroupAria: '清理模式',
+    go: '进入',
+    modeFull: '彻底卸载',
+    modeAudit: '仅扫描',
+    modeBackup: '打包归档',
+    modeRestore: '恢复',
+    localSyncDefault: '本地档案',
+    localPrefix: '本地',
+    customPrefix: '自定义：',
+    copySkill: '复制 Skill',
+    desktop: '桌面端',
+    dossiers: '档案 JSON',
+    toastCopied: '已复制 Skill 安装命令',
+    toastFailed: '复制失败，请手动查看 SKILL.md',
+    themeToLightAria: '切换浅色主题',
+    themeToDarkAria: '切换暗黑主题',
+    langAria: 'Switch to English',
+    langBtn: 'EN',
+  },
+  en: {
+    title: 'AI Cleaner — Subtract from the AI ecosystem',
+    h1: 'Subtract from the AI ecosystem',
+    placeholder: 'Search or enter an app (e.g. Orca, Codex, Raycast)',
+    inputAria: 'Target application',
+    menuAria: 'Target applications list',
+    modeGroupAria: 'Cleanup mode',
+    go: 'Open',
+    modeFull: 'Uninstall',
+    modeAudit: 'Audit',
+    modeBackup: 'Backup',
+    modeRestore: 'Restore',
+    localSyncDefault: 'Local dossiers',
+    localPrefix: 'Local',
+    customPrefix: 'Custom: ',
+    copySkill: 'Copy Skill',
+    desktop: 'Desktop App',
+    dossiers: 'Dossiers JSON',
+    toastCopied: 'Copied Skill install command',
+    toastFailed: 'Copy failed, please open SKILL.md manually',
+    themeToLightAria: 'Switch to light theme',
+    themeToDarkAria: 'Switch to dark theme',
+    langAria: '切换为中文',
+    langBtn: '中文',
+  },
+};
+
+const prefs = window.AICleanerPrefs;
+
 const state = {
   apps: [],
+  syncSource: 'default',
   os: detectOs(),
   mode: 'full',
   menuOpen: false,
@@ -20,14 +76,62 @@ const els = {
   copySkill: document.getElementById('btn-copy-skill'),
   toast: document.getElementById('toast'),
   radios: Array.from(document.querySelectorAll('input[name="mode"]')),
+  modeFieldset: document.querySelector('.mode-detents'),
+  btnLang: document.getElementById('btn-lang'),
+  btnTheme: document.getElementById('btn-theme'),
+  i18nNodes: Array.from(document.querySelectorAll('[data-i18n]')),
 };
 
 let toastTimer = null;
+
+function t(key) {
+  const lang = prefs ? prefs.getLang() : 'zh';
+  return (HOME_I18N[lang] && HOME_I18N[lang][key]) || HOME_I18N.zh[key] || '';
+}
 
 function detectOs() {
   const ua = (navigator.userAgent || '').toLowerCase();
   const platform = (navigator.platform || '').toLowerCase();
   return ua.includes('windows') || platform.includes('win') ? 'windows' : 'macos';
+}
+
+function renderSyncText() {
+  if (!els.sync) return;
+  if (state.syncSource === 'v2') {
+    els.sync.textContent = `v2 · ${state.apps.length}`;
+  } else if (state.syncSource === 'local') {
+    els.sync.textContent = `${t('localPrefix')} · ${state.apps.length}`;
+  } else {
+    els.sync.textContent = t('localSyncDefault');
+  }
+}
+
+function applyLocale() {
+  document.title = t('title');
+  els.i18nNodes.forEach((node) => {
+    const key = node.dataset.i18n;
+    if (key) node.textContent = t(key);
+  });
+  if (els.input) {
+    els.input.placeholder = t('placeholder');
+    els.input.setAttribute('aria-label', t('inputAria'));
+  }
+  if (els.menu) {
+    els.menu.setAttribute('aria-label', t('menuAria'));
+  }
+  if (els.modeFieldset) {
+    els.modeFieldset.setAttribute('aria-label', t('modeGroupAria'));
+  }
+  if (els.btnLang) {
+    els.btnLang.textContent = t('langBtn');
+    els.btnLang.setAttribute('aria-label', t('langAria'));
+  }
+  if (els.btnTheme && prefs) {
+    const isDark = prefs.getTheme() === 'dark';
+    els.btnTheme.setAttribute('aria-label', isDark ? t('themeToLightAria') : t('themeToDarkAria'));
+  }
+  renderSyncText();
+  if (state.menuOpen) renderMenu();
 }
 
 function showToast(text) {
@@ -127,7 +231,7 @@ function computeEntries(rawQuery) {
   matched.push({
     type: 'custom',
     id: 'custom',
-    title: `自定义：${query}`,
+    title: `${t('customPrefix')}${query}`,
     meta: 'custom',
     risk: 'low',
     href: buildWorkbenchHref('custom', query),
@@ -253,9 +357,8 @@ async function initDossiers() {
     if (res.ok) {
       const data = await res.json();
       state.apps = Array.isArray(data.apps) ? data.apps : [];
-      if (els.sync) {
-        els.sync.textContent = `本地 · ${state.apps.length}`;
-      }
+      state.syncSource = 'local';
+      renderSyncText();
       if (state.menuOpen) renderMenu();
     }
   } catch {
@@ -268,9 +371,8 @@ async function initDossiers() {
       const data = await res.json();
       if (Array.isArray(data.apps) && data.apps.length > 0) {
         state.apps = mergeApps(state.apps, data.apps);
-        if (els.sync) {
-          els.sync.textContent = `v2 · ${state.apps.length}`;
-        }
+        state.syncSource = 'v2';
+        renderSyncText();
         if (state.menuOpen) renderMenu();
       }
     }
@@ -280,6 +382,22 @@ async function initDossiers() {
 }
 
 function bindEvents() {
+  if (els.btnLang && prefs) {
+    els.btnLang.addEventListener('click', () => {
+      prefs.toggleLang();
+    });
+  }
+
+  if (els.btnTheme && prefs) {
+    els.btnTheme.addEventListener('click', () => {
+      prefs.toggleTheme();
+    });
+  }
+
+  if (prefs) {
+    prefs.subscribe(applyLocale);
+  }
+
   els.input.addEventListener('focus', () => {
     openMenu();
   });
@@ -352,9 +470,10 @@ function bindEvents() {
         ? `mkdir -Force "$HOME\\.agents\\skills\\ai-cleaner" | Out-Null; irm "${SKILL_URL}" -OutFile "$HOME\\.agents\\skills\\ai-cleaner\\SKILL.md"`
         : `mkdir -p ~/.agents/skills/ai-cleaner && curl -fsSL ${SKILL_URL} -o ~/.agents/skills/ai-cleaner/SKILL.md`;
     const ok = await copyText(cmd);
-    showToast(ok ? '已复制 Skill 安装命令' : '复制失败，请手动查看 SKILL.md');
+    showToast(ok ? t('toastCopied') : t('toastFailed'));
   });
 }
 
+applyLocale();
 bindEvents();
 initDossiers();

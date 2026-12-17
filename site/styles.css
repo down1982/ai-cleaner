@@ -1,4 +1,5 @@
-:root {
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
   --chrome: #0e1014;
   --surface: #161920;
@@ -21,9 +22,78 @@
   --warn: #f5a962;
   --warn-bg: rgba(245, 169, 98, 0.13);
   --warn-border: rgba(245, 169, 98, 0.34);
+  --topbar-bg: rgba(14, 16, 20, 0.88);
+  --focus-shadow: 0 0 0 2px rgba(142, 121, 255, 0.22);
+  --custom-bg: #141824;
+  --custom-border: #2f3852;
+  --input-bg: #0e1014;
+  --seg-active-bg: #232836;
+  --seg-active-ink: #eceff4;
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --preview-bg: #0c0e13;
+  --preview-ink: #dce2ec;
+  --primary-bg: #eceff4;
+  --primary-border: #eceff4;
+  --primary-ink: #0e1014;
+  --primary-hover: #ffffff;
+  --mono-dark-bg: #0a0c10;
+  --mono-dark-border: var(--border);
+  --mono-dark-ink: #e6edf3;
+  --code-bg: #1f2430;
+  --code-ink: #dce2ec;
+  --toast-bg: #eceff4;
+  --toast-ink: #0e1014;
+  --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
   --mono: "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --radius: 8px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --chrome: #f4f3ef;
+  --surface: #ffffff;
+  --surface-soft: #fbfaf8;
+  --border: #d8d6d0;
+  --border-strong: #bcc1c7;
+  --ink: #14171c;
+  --ink-hover: #242933;
+  --accent: #6b57e6;
+  --hover: #efede6;
+  --focus: #6b57e6;
+  --text: #1b2430;
+  --muted: #59636f;
+  --ok: #215d4e;
+  --ok-bg: #eef7f4;
+  --ok-border: #badbd0;
+  --danger: #ad3025;
+  --danger-bg: #fdf1f0;
+  --danger-border: #efc7c3;
+  --warn: #8c5210;
+  --warn-bg: #fff8ea;
+  --warn-border: #ebd7aa;
+  --topbar-bg: rgba(244, 243, 239, 0.92);
+  --focus-shadow: 0 0 0 2px rgba(107, 87, 230, 0.16);
+  --custom-bg: #f7f7fb;
+  --custom-border: #d2cef0;
+  --input-bg: #ffffff;
+  --seg-active-bg: #ffffff;
+  --seg-active-ink: #14171c;
+  --seg-active-shadow: 0 1px 2px rgba(20, 23, 28, 0.1);
+  --preview-bg: #fbfbfa;
+  --preview-ink: #1f2937;
+  --primary-bg: #14171c;
+  --primary-border: #14171c;
+  --primary-ink: #ffffff;
+  --primary-hover: #242933;
+  --mono-dark-bg: #1b2430;
+  --mono-dark-border: #1b2430;
+  --mono-dark-ink: #e6edf3;
+  --code-bg: #edf0f4;
+  --code-ink: #1b2430;
+  --toast-bg: #14171c;
+  --toast-ink: #ffffff;
+  --toast-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
 }
 
 * {
@@ -73,7 +143,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(14, 16, 20, 0.88);
+  background: var(--topbar-bg);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
 }
@@ -151,8 +221,9 @@ button {
 .top-links {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   font-size: 12.5px;
+  flex-wrap: wrap;
 }
 
 .top-links a {
@@ -176,6 +247,46 @@ button {
 .top-btn:hover {
   background: var(--hover);
   border-color: var(--accent);
+}
+
+.top-util-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.top-util-btn:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.top-icon-btn {
+  width: 26px;
+  padding: 0;
+}
+
+.top-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+[data-theme="dark"] .icon-moon {
+  display: none;
+}
+
+[data-theme="light"] .icon-sun {
+  display: none;
 }
 
 /* Single-Column Centered Container */
@@ -217,7 +328,7 @@ button {
 .picker-os:focus {
   outline: none;
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(142, 121, 255, 0.22);
+  box-shadow: var(--focus-shadow);
 }
 
 /* Quiet App Summary Bar */
@@ -290,8 +401,8 @@ button {
 .custom-panel {
   padding: 10px 12px;
   border-radius: var(--radius);
-  background: #141824;
-  border: 1px solid #2f3852;
+  background: var(--custom-bg);
+  border: 1px solid var(--custom-border);
 }
 
 .custom-grid {
@@ -312,7 +423,7 @@ button {
   padding: 5px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
-  background: #0e1014;
+  background: var(--input-bg);
   color: var(--text);
   font-size: 12.5px;
 }
@@ -346,13 +457,24 @@ button {
 }
 
 .seg-btn {
-  border: none;
-  background: transparent;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
   padding: 4px 12px;
   border-radius: 4px;
   font-size: 12.5px;
   color: var(--muted);
   font-weight: 500;
+  user-select: none;
+}
+
+.seg-btn input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
 .seg-btn:hover {
@@ -360,10 +482,10 @@ button {
 }
 
 .seg-btn.active {
-  background: #232836;
-  color: #eceff4;
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--seg-active-shadow);
 }
 
 .prompt-meta {
@@ -393,7 +515,7 @@ button {
 .toggle-item input[type="checkbox"] {
   width: 14px;
   height: 14px;
-  accent-color: #8e79ff;
+  accent-color: var(--focus);
   margin: 0;
 }
 
@@ -404,13 +526,13 @@ button {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #0c0e13;
+  background: var(--preview-bg);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #dce2ec;
+  color: var(--preview-ink);
 }
 
 .cta-row {
@@ -423,15 +545,15 @@ button {
 .btn-primary {
   padding: 8px 16px;
   border-radius: 6px;
-  border: 1px solid #eceff4;
-  background: #eceff4;
-  color: #0e1014;
+  border: 1px solid var(--primary-border);
+  background: var(--primary-bg);
+  color: var(--primary-ink);
   font-weight: 600;
   font-size: 13px;
 }
 
 .btn-primary:hover {
-  background: #ffffff;
+  background: var(--primary-hover);
 }
 
 .btn-secondary {
@@ -506,9 +628,9 @@ button {
 }
 
 .mono-strip.dark {
-  background: #0a0c10;
-  border-color: var(--border);
-  color: #e6edf3;
+  background: var(--mono-dark-bg);
+  border-color: var(--mono-dark-border);
+  color: var(--mono-dark-ink);
 }
 
 /* Collapsible Dossier Details */
@@ -602,8 +724,8 @@ button {
 .info-list code {
   font-family: var(--mono);
   font-size: 11.2px;
-  background: #1f2430;
-  color: #dce2ec;
+  background: var(--code-bg);
+  color: var(--code-ink);
   padding: 1px 4px;
   border-radius: 3px;
   word-break: break-all;
@@ -649,11 +771,11 @@ button {
   z-index: 50;
   padding: 8px 14px;
   border-radius: 6px;
-  background: #eceff4;
-  color: #0e1014;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
   font-size: 12.5px;
   font-weight: 500;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--toast-shadow);
 }
 
 @media (max-width: 700px) {
