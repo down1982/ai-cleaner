@@ -1,10 +1,17 @@
 name: Windows
 
 on:
+  workflow_dispatch:
   pull_request:
+    paths:
+      - 'tauri-app/**'
+      - '.github/workflows/windows.yml'
   push:
-    branches: [main]
-    tags: ['v*']
+    branches:
+      - main
+      - feat/tauri-app
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -12,39 +19,74 @@ permissions:
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      PYTHONUTF8: '1'
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.14'
-          architecture: x64
-      - name: Test with synthetic data
-        run: python -m unittest discover -s tests -v
-      - name: Install build dependencies
-        run: python -m pip install -r requirements-build.txt
-      - name: Build and smoke-test release ZIP
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tauri-app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+
+      - name: Install frontend tools & syntax-check JS
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            python scripts/build_release.py --tag $env:GITHUB_REF_NAME
-          } else {
-            python scripts/build_release.py
-          }
+          Push-Location tauri-app
+          npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          Get-ChildItem src -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Pop-Location
+
+      - name: Run Rust unit tests
+        working-directory: tauri-app/src-tauri
+        run: cargo test --locked
+
+      - name: Build Windows GUI and CLI release binaries
+        working-directory: tauri-app/src-tauri
+        run: cargo build --release --locked --bin ai-cleaner --bin ai-cleaner-cli
+
+      - name: Package portable Windows ZIP and SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content tauri-app/package.json -Raw | ConvertFrom-Json).version
+          $stage = "stage-windows"
+          $dist = "dist-windows"
+          New-Item -ItemType Directory -Force -Path $stage, $dist | Out-Null
+
+          Copy-Item "tauri-app/src-tauri/target/release/ai-cleaner.exe" "$stage/AI-Cleaner.exe"
+          Copy-Item "tauri-app/src-tauri/target/release/ai-cleaner-cli.exe" "$stage/ai-cleaner-cli.exe"
+          Copy-Item "README.md" "$stage/README.md"
+
+          $zipName = "AI-Cleaner-$version-windows-x64.zip"
+          $zipPath = Join-Path $dist $zipName
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ascii
+          Get-ChildItem $dist
+
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
-            dist/AI-Cleaner-*-windows-x64.zip
-            dist/AI-Cleaner-*-windows-x64.zip.sha256
+            dist-windows/AI-Cleaner-*-windows-x64.zip
+            dist-windows/AI-Cleaner-*-windows-x64.zip.sha256
           if-no-files-found: error
 
-  draft-release:
+  attach-release:
     if: github.ref_type == 'tag'
     needs: test-and-build
     runs-on: ubuntu-latest
@@ -52,16 +94,21 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@v4
         with:
           name: windows-x64
-          path: release
-      - name: Create draft release
-        working-directory: release
+          path: release-windows
+
+      - name: Upload Windows assets to Release
+        working-directory: release-windows
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum --check AI-Cleaner-*-windows-x64.zip.sha256
-          gh release create "$GITHUB_REF_NAME" AI-Cleaner-*-windows-x64.zip* \
-            --title "AI Cleaner $GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+          sha256sum --check *.sha256
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" * --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" * \
+              --title "AI Cleaner $GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+          fi

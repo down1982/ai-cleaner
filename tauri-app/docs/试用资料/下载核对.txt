@@ -1,0 +1,17 @@
+AI Cleaner 0.5.0 ｜ 试用包核对
+
+客户端文件名
+AI-Cleaner-tauri-0.5.0-windows-x64.zip
+
+客户端 ZIP 的 SHA-256
+d41fdd4adb969c82aef87f86a6b5e99de8db13ed977ae5bbe87ba51c6fbc9653
+
+这是客户端 ZIP 的校验值，试用资料压缩包的校验值不同。请使用来自可信独立渠道的原始校验值。
+在 Windows 资源管理器中打开下载目录，在地址栏输入 powershell 后按回车。然后运行下面这一行，只读取压缩包的摘要。
+
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\AI-Cleaner-tauri-0.5.0-windows-x64.zip'
+
+输出中的 Hash 与上方 64 位校验值应当完全相同，字母大小写可以不同。
+摘要仅用于核对文件是否一致。当前试用版的主程序未做 Windows 代码签名。如果来源或校验值有疑问，请不要运行。
+
+文件确认无误后，将客户端 ZIP 解压到新建文件夹。保留 AI-Cleaner.exe、WebView2Loader.dll、使用说明.txt 及 ThirdPartyNotices.txt 在一起。

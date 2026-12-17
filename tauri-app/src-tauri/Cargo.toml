@@ -1,0 +1,51 @@
+[package]
+name = "ai-cleaner"
+version = "0.5.3"
+edition = "2021"
+description = "AI Cleaner - 卸载 AI 工具"
+default-run = "ai-cleaner"
+
+[lib]
+name = "ai_cleaner_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "ai-cleaner-cli"
+path = "src/bin/ai_cleaner_cli.rs"
+
+[[bin]]
+name = "ai-cleaner-helper"
+path = "src/bin/ai_cleaner_helper.rs"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
+chrono = "0.4"
+base64 = "0.21"
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ApplicationInstallationAndServicing", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust"] }
+windows = { version = "0.62", features = ["ApplicationModel_Core", "Management_Deployment", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

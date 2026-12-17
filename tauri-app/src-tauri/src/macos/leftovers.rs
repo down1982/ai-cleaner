@@ -1,0 +1,1324 @@
+use super::patch;
+use crate::config::Config;
+use crate::model::{AppEntry, Install, Leftover, ScanResult};
+use crate::util::{home_dir, split_path};
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+fn measure_entry(path: &Path) -> (u64, u64) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if meta.file_type().is_symlink() {
+        return (0, 1);
+    }
+    if meta.is_file() {
+        return (meta.size(), 1);
+    }
+    if !meta.is_dir() {
+        return (0, 0);
+    }
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(m) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.file_type().is_symlink() {
+                continue;
+            }
+            if m.is_dir() {
+                stack.push(p);
+            } else if m.is_file() {
+                bytes = bytes.saturating_add(m.size());
+                files = files.saturating_add(1);
+            }
+        }
+    }
+    (bytes, files)
+}
+
+fn contains_git_repo(root: &Path) -> bool {
+    if root.join(".git").exists() {
+        return true;
+    }
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut checked = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 3 || checked > 400 {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            checked += 1;
+            let p = entry.path();
+            if p.file_name().is_some_and(|n| n == ".git") {
+                return true;
+            }
+            if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+    false
+}
+
+struct Collector {
+    items: Vec<Leftover>,
+    seen: BTreeSet<String>,
+}
+
+impl Collector {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_item(
+        &mut self,
+        path: &Path,
+        owner: &str,
+        group: &str,
+        selectable: bool,
+        backup: bool,
+        action_kind: &str,
+        category: &str,
+        archive_bucket: &str,
+        patch_target: Option<&str>,
+    ) {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return;
+        };
+        let key = format!("{}|{}", path.to_string_lossy(), patch_target.unwrap_or(""));
+        if !self.seen.insert(key) {
+            return;
+        }
+        let is_symlink = meta.file_type().is_symlink();
+        let kind = if is_symlink {
+            "link"
+        } else if meta.is_dir() {
+            "dir"
+        } else {
+            "file"
+        };
+        let link_target = is_symlink
+            .then(|| fs::read_link(path).ok())
+            .flatten()
+            .map(|t| t.to_string_lossy().into_owned());
+        let (size, file_count) = if action_kind == "protected" {
+            (0, 0)
+        } else {
+            measure_entry(path)
+        };
+        let (dir_part, name_part) = split_path(path);
+        self.items.push(Leftover {
+            id: format!("item-{}", self.items.len()),
+            kind: kind.into(),
+            path: path.to_string_lossy().into_owned(),
+            dir_part,
+            name_part,
+            owner: owner.into(),
+            size,
+            file_count,
+            group: group.into(),
+            selectable,
+            default_selected: selectable,
+            backup,
+            link_target,
+            action_kind: Some(action_kind.into()),
+            category: Some(category.into()),
+            archive_bucket: Some(archive_bucket.into()),
+            patch_target: patch_target.map(str::to_string),
+        });
+    }
+}
+
+fn bundle_identity(app: &AppEntry) -> (Option<String>, PathBuf) {
+    match &app.install {
+        Install::MacApp {
+            bundle_id,
+            app_path,
+        } => (Some(bundle_id.clone()), app_path.clone()),
+        _ => (None, PathBuf::from(&app.install_location)),
+    }
+}
+
+fn orca_app_support_bucket(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let session_items = [
+        ("agent-session-domain.db", "本地会话库"),
+        ("agent-session-domain.db-shm", "本地会话库索引"),
+        ("agent-session-domain.db-wal", "本地会话库日志"),
+        ("agent-session-attachments", "会话附件"),
+        ("agent-session-runtimes", "会话运行时状态"),
+        ("ai-vault", "AI Vault 会话检索库"),
+        ("orchestration.db", "编排任务库"),
+        ("orchestration.db-shm", "编排任务库索引"),
+        ("orchestration.db-wal", "编排任务库日志"),
+        ("bot-items.sqlite", "Bot 条目库"),
+        ("bot-items.sqlite-shm", "Bot 条目库索引"),
+        ("bot-items.sqlite-wal", "Bot 条目库日志"),
+        ("bot-work.sqlite", "Bot 工作库"),
+        ("bot-look-around.json", "Bot 巡检配置"),
+        ("profiles", "Orca 配置档案"),
+        ("terminal-history", "终端历史"),
+        ("claude-agent-view", "Agent 会话视图"),
+        ("codex-accounts", "Codex 账号状态"),
+        ("agent-model-catalog.db", "模型目录库"),
+        ("agent-model-catalog.db-shm", "模型目录索引"),
+        ("mobile-notification-dismissals.db", "通知状态库"),
+        ("mobile-notification-dismissals.db-shm", "通知状态索引"),
+    ];
+    for (item_name, label) in session_items {
+        if name == item_name {
+            return Some((label, "session", "sessions/app-support"));
+        }
+    }
+    if name.starts_with("orca-") && name.ends_with(".json") {
+        return Some(("Orca 统计与配置", "session", "sessions/app-support"));
+    }
+    if matches!(
+        name,
+        "Cache"
+            | "GPUCache"
+            | "Code Cache"
+            | "GraphiteDawnCache"
+            | "DawnWebGPUCache"
+            | "DawnGraphiteCache"
+            | "logs"
+            | "Crashpad"
+            | "Shared Dictionary"
+    ) {
+        return Some(("应用缓存与日志", "cache", "caches/app-support"));
+    }
+    None
+}
+
+fn collect_orca_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let app_support = lib.join("Application Support").join("orca");
+
+    // 1. Sessions & App Support split cleanly so session-only exports exclude heavy caches.
+    if let Ok(entries) = fs::read_dir(&app_support) {
+        let mut names: Vec<_> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .collect();
+        names.sort();
+        for name in names {
+            let p = app_support.join(&name);
+            let is_top_symlink = fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink());
+            if is_top_symlink {
+                if !backup_only {
+                    c.push_item(
+                        &p,
+                        "运行时锁软链",
+                        "desktop",
+                        authorized,
+                        true,
+                        "unlink_symlink",
+                        "cache",
+                        "app-support-other",
+                        None,
+                    );
+                }
+                continue;
+            }
+            let Some((owner, category, bucket)) = orca_app_support_bucket(&name).or_else(|| {
+                (!backup_only).then_some(("应用数据与运行时", "app_data", "app-support-other"))
+            }) else {
+                continue;
+            };
+            let is_session = category == "session";
+            if backup_only && !is_session {
+                continue;
+            }
+            c.push_item(
+                &p,
+                owner,
+                "ai",
+                authorized,
+                true,
+                "delete",
+                category,
+                bucket,
+                None,
+            );
+        }
+    }
+
+    // 2. ~/.orca/bots (sessions/memories) and ~/.orca/agent-hooks (injected hooks)
+    let dot_orca = home.join(".orca");
+    if dot_orca.join("bots").exists() {
+        c.push_item(
+            &dot_orca.join("bots"),
+            "Orca Bot 记忆与指令",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/dot-orca-bots",
+            None,
+        );
+    }
+    if !backup_only && dot_orca.join("agent-hooks").exists() {
+        c.push_item(
+            &dot_orca.join("agent-hooks"),
+            "Orca 注入 Hook 脚本",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "injected_hook",
+            "injected/agent-hooks",
+            None,
+        );
+    }
+    if !backup_only {
+        if let Ok(entries) = fs::read_dir(&dot_orca) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name != "bots" && name != "agent-hooks" {
+                    c.push_item(
+                        &entry.path(),
+                        "Orca 配置目录数据",
+                        "ai",
+                        authorized,
+                        true,
+                        "delete",
+                        "app_data",
+                        "dot-orca-other",
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. Injected global skills (~/.agents/skills/*)
+    if !backup_only {
+        for skill_dir in [
+            home.join(".agents").join("skills"),
+            home.join(".codex").join("skills"),
+            home.join(".claude").join("skills"),
+        ] {
+            for skill_name in ["orca-cli", "orca-computer-use", "orchestration"] {
+                let candidate = skill_dir.join(skill_name);
+                let skill_md = candidate.join("SKILL.md");
+                if fs::read_to_string(&skill_md)
+                    .ok()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("orca"))
+                {
+                    c.push_item(
+                        &candidate,
+                        &format!("注入全局 Skill ({skill_name})"),
+                        "ai",
+                        authorized,
+                        true,
+                        "delete",
+                        "injected_skill",
+                        "injected/skills",
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    // 4. Surgical patches for Codex / Antigravity / Claude hooks & config.toml
+    // Backed up even during session export so config history is preserved, patched only during cleanup.
+    let codex_hooks = home.join(".codex").join("hooks.json");
+    if fs::read_to_string(&codex_hooks)
+        .ok()
+        .is_some_and(|s| patch::contains_orca_hooks_codex(&s))
+    {
+        c.push_item(
+            &codex_hooks,
+            "Codex Hooks 注入（仅移除 Orca 条目）",
+            "ai",
+            authorized && !backup_only,
+            true,
+            if backup_only { "delete" } else { "surgical_patch" },
+            "injected_hook",
+            "injected/config-backups/codex",
+            (!backup_only).then_some("codex_hooks_orca"),
+        );
+    }
+
+    let agy_hooks = home.join(".gemini").join("config").join("hooks.json");
+    if fs::read_to_string(&agy_hooks)
+        .ok()
+        .is_some_and(|s| patch::contains_orca_hooks_antigravity(&s))
+    {
+        c.push_item(
+            &agy_hooks,
+            "Antigravity Hooks 注入（仅移除 Orca 条目）",
+            "ai",
+            authorized && !backup_only,
+            true,
+            if backup_only { "delete" } else { "surgical_patch" },
+            "injected_hook",
+            "injected/config-backups/antigravity",
+            (!backup_only).then_some("antigravity_hooks_orca"),
+        );
+    }
+
+    for claude_cfg in [
+        home.join(".claude").join("settings.json"),
+        home.join(".claude").join("hooks.json"),
+    ] {
+        if fs::read_to_string(&claude_cfg)
+            .ok()
+            .is_some_and(|s| patch::contains_orca_hooks_claude(&s))
+        {
+            c.push_item(
+                &claude_cfg,
+                "Claude Hooks 注入（仅移除 Orca 条目）",
+                "ai",
+                authorized && !backup_only,
+                true,
+                if backup_only { "delete" } else { "surgical_patch" },
+                "injected_hook",
+                "injected/config-backups/claude",
+                (!backup_only).then_some("claude_hooks_orca"),
+            );
+        }
+    }
+
+    let codex_toml = home.join(".codex").join("config.toml");
+    if fs::read_to_string(&codex_toml)
+        .ok()
+        .is_some_and(|s| patch::contains_orca_bots_toml(&s))
+    {
+        c.push_item(
+            &codex_toml,
+            "Codex config.toml Bot 信任项（仅移除 .orca/bots）",
+            "ai",
+            authorized && !backup_only,
+            true,
+            if backup_only { "delete" } else { "surgical_patch" },
+            "injected_hook",
+            "injected/config-backups/codex",
+            (!backup_only).then_some("codex_config_orca_bots"),
+        );
+    }
+
+    // 5. CLI symlinks & Standard Library caches/preferences
+    if !backup_only {
+        for bin_dir in [
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            home.join(".local").join("bin"),
+        ] {
+            let link = bin_dir.join("orca");
+            if let Ok(meta) = fs::symlink_metadata(&link) {
+                if meta.file_type().is_symlink() {
+                    if let Ok(target) = fs::read_link(&link) {
+                        let t_str = target.to_string_lossy();
+                        let app_str = app_path.to_string_lossy();
+                        if target.starts_with(app_path)
+                            || t_str.contains("/Applications/Orca.app/")
+                            || (!app_str.is_empty() && t_str.contains(app_str.as_ref()))
+                        {
+                            c.push_item(
+                                &link,
+                                "全局 CLI 软链",
+                                "desktop",
+                                authorized,
+                                true,
+                                "unlink_symlink",
+                                "cli_symlink",
+                                "cli-symlinks",
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        for (path, owner, cat, bucket) in [
+            (lib.join("Caches").join("orca-updater"), "更新器缓存", "cache", "caches"),
+            (lib.join("Caches").join("com.stablyai.orca"), "应用缓存", "cache", "caches"),
+            (lib.join("Caches").join("com.stablyai.orca.ShipIt"), "ShipIt 更新缓存", "cache", "caches"),
+            (lib.join("HTTPStorages").join("com.stablyai.orca"), "HTTP 存储", "app_data", "http-storages"),
+            (lib.join("Preferences").join("com.stablyai.orca.plist"), "偏好设置", "config", "preferences"),
+            (lib.join("Saved Application State").join("com.stablyai.orca.savedState"), "窗口状态", "cache", "saved-state"),
+            (lib.join("Logs").join("orca"), "应用日志", "cache", "logs"),
+        ] {
+            c.push_item(
+                &path,
+                owner,
+                "desktop",
+                authorized,
+                true,
+                "delete",
+                cat,
+                bucket,
+                None,
+            );
+        }
+        if let Ok(entries) = fs::read_dir(lib.join("Preferences").join("ByHost")) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with("com.stablyai.orca.")
+                {
+                    c.push_item(
+                        &entry.path(),
+                        "ByHost 偏好设置",
+                        "desktop",
+                        authorized,
+                        true,
+                        "delete",
+                        "config",
+                        "preferences/ByHost",
+                        None,
+                    );
+                }
+            }
+        }
+
+        // 6. Protected user code workspace guard (~/orca)
+        let user_orca = home.join("orca");
+        if user_orca.is_dir() {
+            let owner = if contains_git_repo(&user_orca) {
+                "受保护用户代码目录（含 Git 仓库/工作区，禁止清理）"
+            } else {
+                "受保护工作区目录（禁止自动清理）"
+            };
+            c.push_item(
+                &user_orca,
+                owner,
+                "desktop",
+                false,
+                false,
+                "protected",
+                "protected_workspace",
+                "protected",
+                None,
+            );
+        }
+    }
+}
+
+fn push_protected_if_exists(c: &mut Collector, path: &Path, owner: &str) {
+    c.push_item(
+        path,
+        owner,
+        "desktop",
+        false,
+        false,
+        "protected",
+        "protected_workspace",
+        "protected",
+        None,
+    );
+}
+
+fn push_matching_launch_agents(c: &mut Collector, lib: &Path, prefixes: &[&str], authorized: bool) {
+    let Ok(entries) = fs::read_dir(lib.join("LaunchAgents")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if prefixes.iter().any(|p| name.contains(&p.to_ascii_lowercase())) {
+            c.push_item(
+                &entry.path(),
+                "LaunchAgent 配置",
+                "desktop",
+                authorized,
+                true,
+                "delete",
+                "config",
+                "launch-agents",
+                None,
+            );
+        }
+    }
+}
+
+fn push_entries_except(
+    c: &mut Collector,
+    dir: &Path,
+    excluded: &[&str],
+    owner: &str,
+    category: &str,
+    bucket: &str,
+    authorized: bool,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    for name in names {
+        if excluded.contains(&name.as_str()) {
+            continue;
+        }
+        c.push_item(
+            &dir.join(name),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            category,
+            bucket,
+            None,
+        );
+    }
+}
+
+fn collect_codex_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_codex = home.join(".codex");
+
+    for (rel, owner) in [
+        ("sessions", "Codex 本地会话"),
+        ("archived_sessions", "Codex 归档会话"),
+        ("history.jsonl", "Codex 历史记录"),
+        ("log", "Codex 会话日志"),
+        ("config.toml", "Codex 全局配置"),
+        ("hooks.json", "Codex Hooks 配置"),
+    ] {
+        c.push_item(
+            &dot_codex.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/codex",
+            None,
+        );
+    }
+    push_protected_if_exists(&mut *c, &dot_codex.join("auth.json"), "受保护凭据文件（auth.json）");
+    push_protected_if_exists(
+        &mut *c,
+        &home.join(".agents").join("skills"),
+        "多 Agent 共享技能目录（~/.agents/skills，禁止整删）",
+    );
+
+    if !backup_only {
+        c.push_item(
+            &dot_codex.join("models_cache.json"),
+            "模型缓存",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/codex",
+            None,
+        );
+        push_entries_except(
+            c,
+            &dot_codex,
+            &[
+                "sessions",
+                "archived_sessions",
+                "history.jsonl",
+                "log",
+                "config.toml",
+                "hooks.json",
+                "auth.json",
+                "models_cache.json",
+            ],
+            "Codex 运行数据",
+            "app_data",
+            "app-support/dot-codex",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.openai.codex", "Codex", app_path, "codex"),
+            "com.openai.codex",
+            app_path,
+            authorized,
+            false,
+        );
+        c.push_item(
+            &lib.join("Application Support").join("Codex"),
+            "Codex 桌面应用数据",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support",
+            None,
+        );
+    }
+}
+
+fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_claude = home.join(".claude");
+
+    for (rel, owner) in [
+        ("projects", "Claude 项目会话"),
+        ("history.jsonl", "Claude 对话历史"),
+        ("todos", "Claude 任务清单"),
+        ("plans", "Claude 执行计划"),
+        ("settings.json", "Claude Code 设置"),
+    ] {
+        c.push_item(
+            &dot_claude.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/claude",
+            None,
+        );
+    }
+    c.push_item(
+        &home.join(".claude.json"),
+        "Claude 全局 MCP 与项目状态",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "session",
+        "sessions/claude",
+        None,
+    );
+    push_protected_if_exists(c, &dot_claude.join(".credentials.json"), "受保护认证凭据（.credentials.json）");
+    push_protected_if_exists(
+        c,
+        &home.join(".agents").join("skills"),
+        "多 Agent 共享技能目录（~/.agents/skills，禁止整删）",
+    );
+
+    if !backup_only {
+        c.push_item(
+            &dot_claude.join("shell-snapshots"),
+            "Shell 快照缓存",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/claude",
+            None,
+        );
+        push_entries_except(
+            c,
+            &dot_claude,
+            &[
+                "projects",
+                "history.jsonl",
+                "todos",
+                "plans",
+                "settings.json",
+                ".credentials.json",
+                "shell-snapshots",
+            ],
+            "Claude Code 数据",
+            "app_data",
+            "app-support/dot-claude",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.anthropic.claudefordesktop", "Claude", app_path, "claude"),
+            "com.anthropic.claudefordesktop",
+            app_path,
+            authorized,
+            false,
+        );
+        c.push_item(
+            &lib.join("Application Support").join("Claude"),
+            "Claude 桌面数据",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support",
+            None,
+        );
+        push_matching_launch_agents(c, &lib, &["anthropic.claude"], authorized);
+    }
+}
+
+fn collect_cursor_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let app_support = lib.join("Application Support").join("Cursor");
+    let dot_cursor = home.join(".cursor");
+
+    for (path, owner) in [
+        (app_support.join("User").join("globalStorage").join("state.vscdb"), "Cursor 全局会话状态库"),
+        (app_support.join("User").join("globalStorage").join("state.vscdb.backup"), "Cursor 状态备份"),
+        (app_support.join("User").join("workspaceStorage"), "Cursor 工作区会话"),
+        (dot_cursor.join("chats"), "Cursor 对话记录"),
+        (dot_cursor.join("projects"), "Cursor 项目记忆"),
+        (dot_cursor.join("mcp.json"), "Cursor MCP 配置"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/cursor", None);
+    }
+    push_protected_if_exists(
+        c,
+        &lib.join("Application Support").join("Code"),
+        "VS Code 独立数据目录（勿与 Cursor 混淆）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_cursor,
+            &["chats", "projects", "mcp.json"],
+            "Cursor 扩展与用户数据",
+            "app_data",
+            "app-support/dot-cursor",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.todesktop.230313mzl4w4u92", "Cursor", app_path, "cursor"),
+            "com.todesktop.230313mzl4w4u92",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_windsurf_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let app_support = lib.join("Application Support").join("Windsurf");
+    let dot_codeium_windsurf = home.join(".codeium").join("windsurf");
+
+    for (path, owner) in [
+        (dot_codeium_windsurf.join("cascade"), "Windsurf Cascade 会话"),
+        (dot_codeium_windsurf.join("memories"), "Windsurf 记忆目录"),
+        (dot_codeium_windsurf.join("mcp_config.json"), "Windsurf MCP 配置"),
+        (app_support.join("User").join("workspaceStorage"), "Windsurf 工作区存储"),
+        (app_support.join("User").join("globalStorage"), "Windsurf 全局存储"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/windsurf", None);
+    }
+    // Never delete parent ~/.codeium because other IDEs may host Codeium extensions there.
+    if home.join(".codeium").is_dir() {
+        push_protected_if_exists(
+            c,
+            &home.join(".codeium"),
+            "共享 Codeium 根目录（仅清理 windsurf 子目录，勿整删）",
+        );
+    }
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_codeium_windsurf,
+            &["cascade", "memories", "mcp_config.json"],
+            "Windsurf 索引与运行时",
+            "app_data",
+            "app-support/codeium-windsurf",
+            authorized,
+        );
+        c.push_item(
+            &home.join(".windsurf"),
+            "Windsurf 用户配置",
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "app_data",
+            "app-support/dot-windsurf",
+            None,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.exafunction.windsurf", "Windsurf", app_path, "windsurf"),
+            "com.exafunction.windsurf",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_openclaw_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let dot_claw = home.join(".openclaw");
+
+    for (rel, owner) in [
+        ("agents", "OpenClaw 智能体"),
+        ("sessions", "OpenClaw 会话"),
+        ("workspace", "OpenClaw 工作区记忆"),
+        ("memory", "OpenClaw 长期记忆"),
+    ] {
+        c.push_item(
+            &dot_claw.join(rel),
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/openclaw",
+            None,
+        );
+    }
+    push_protected_if_exists(
+        c,
+        &dot_claw.join("openclaw.json"),
+        "受保护网关配置与通道 Token（openclaw.json）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &dot_claw,
+            &["agents", "sessions", "workspace", "memory", "openclaw.json"],
+            "OpenClaw 数据",
+            "app_data",
+            "app-support/dot-openclaw",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("bot.molt.mac", "OpenClaw", app_path, "openclaw"),
+            "bot.molt.mac",
+            app_path,
+            authorized,
+            false,
+        );
+        push_matching_launch_agents(c, &lib, &["openclaw", "molt"], authorized);
+    }
+}
+
+fn collect_opencode_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let share_dir = home.join(".local").join("share").join("opencode");
+
+    push_protected_if_exists(
+        c,
+        &share_dir.join("auth.json"),
+        "受保护 API 凭据（~/.local/share/opencode/auth.json）",
+    );
+    push_entries_except(
+        c,
+        &share_dir,
+        &["auth.json"],
+        "OpenCode 本地会话库",
+        "session",
+        "sessions/opencode",
+        authorized,
+    );
+    c.push_item(
+        &home.join(".local").join("state").join("opencode"),
+        "OpenCode 状态目录",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "session",
+        "sessions/opencode-state",
+        None,
+    );
+    c.push_item(
+        &home.join(".config").join("opencode"),
+        "OpenCode 全局配置",
+        "ai",
+        authorized,
+        true,
+        "delete",
+        "config",
+        "config/opencode",
+        None,
+    );
+
+    if !backup_only {
+        c.push_item(
+            &home.join(".cache").join("opencode"),
+            "OpenCode 缓存",
+            "desktop",
+            authorized,
+            true,
+            "delete",
+            "cache",
+            "caches/opencode",
+            None,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("ai.opencode.desktop", "OpenCode", app_path, "opencode"),
+            "ai.opencode.desktop",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+    let home = home_dir();
+    let lib = home.join("Library");
+    let agy_dir = home.join(".gemini").join("antigravity");
+    let app_support = lib.join("Application Support").join("Antigravity");
+
+    for (path, owner) in [
+        (agy_dir.join("brain"), "Antigravity Brain 产物"),
+        (agy_dir.join("conversations"), "Antigravity 会话记录"),
+        (agy_dir.join("knowledge"), "Antigravity 知识记忆"),
+        (app_support.join("User").join("workspaceStorage"), "Antigravity 工作区存储"),
+        (app_support.join("User").join("globalStorage"), "Antigravity 全局存储"),
+    ] {
+        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/antigravity", None);
+    }
+
+    push_protected_if_exists(
+        c,
+        &home.join(".gemini").join("settings.json"),
+        "Gemini CLI 共享配置（~/.gemini/settings.json，禁止整删 ~/.gemini）",
+    );
+    push_protected_if_exists(
+        c,
+        &home.join(".gemini").join("config").join("rules"),
+        "用户自定义规则目录（~/.gemini/config/rules）",
+    );
+
+    if !backup_only {
+        push_entries_except(
+            c,
+            &agy_dir,
+            &["brain", "conversations", "knowledge"],
+            "Antigravity 运行数据",
+            "app_data",
+            "app-support/dot-antigravity",
+            authorized,
+        );
+        collect_generic_macos(
+            c,
+            &synthetic_entry("com.google.antigravity", "Antigravity", app_path, "antigravity"),
+            "com.google.antigravity",
+            app_path,
+            authorized,
+            false,
+        );
+    }
+}
+
+fn collect_generic_macos(
+    c: &mut Collector,
+    app: &AppEntry,
+    bundle_id: &str,
+    app_path: &Path,
+    authorized: bool,
+    backup_only: bool,
+) {
+    if backup_only {
+        return;
+    }
+    let home = home_dir();
+    let lib = home.join("Library");
+    let slug = app.name.trim().to_string();
+    let mut candidates: Vec<(PathBuf, &str, &str, &str)> = vec![
+        (lib.join("Caches").join(bundle_id), "应用缓存", "cache", "caches"),
+        (lib.join("HTTPStorages").join(bundle_id), "HTTP 存储", "app_data", "http-storages"),
+        (lib.join("Preferences").join(format!("{bundle_id}.plist")), "偏好设置", "config", "preferences"),
+        (lib.join("Saved Application State").join(format!("{bundle_id}.savedState")), "窗口状态", "cache", "saved-state"),
+        (lib.join("WebKit").join(bundle_id), "WebKit 数据", "cache", "webkit"),
+        (lib.join("Containers").join(bundle_id), "沙盒容器", "app_data", "containers"),
+        (lib.join("Application Support").join(bundle_id), "应用数据", "app_data", "app-support"),
+        (lib.join("Logs").join(bundle_id), "应用日志", "cache", "logs"),
+    ];
+    if !slug.is_empty() && !slug.contains(['/', '\\', '.']) {
+        candidates.push((lib.join("Application Support").join(&slug), "应用数据", "app_data", "app-support"));
+        candidates.push((lib.join("Caches").join(&slug), "应用缓存", "cache", "caches"));
+        candidates.push((lib.join("Logs").join(&slug), "应用日志", "cache", "logs"));
+    }
+    for (path, owner, cat, bucket) in candidates {
+        c.push_item(&path, owner, "desktop", authorized, true, "delete", cat, bucket, None);
+    }
+    if let Ok(entries) = fs::read_dir(lib.join("LaunchAgents")) {
+        let bid_lower = bundle_id.to_ascii_lowercase();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with(&bid_lower) {
+                c.push_item(
+                    &entry.path(),
+                    "LaunchAgent 配置",
+                    "desktop",
+                    authorized,
+                    true,
+                    "delete",
+                    "config",
+                    "launch-agents",
+                    None,
+                );
+            }
+        }
+    }
+    // Generic CLI symlinks pointing inside this .app bundle
+    if app_path.is_absolute() {
+        for bin_dir in [
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            home.join(".local").join("bin"),
+        ] {
+            let Ok(entries) = fs::read_dir(&bin_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let link = entry.path();
+                if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) {
+                    if let Ok(target) = fs::read_link(&link) {
+                        if target.starts_with(app_path) {
+                            c.push_item(
+                                &link,
+                                "CLI 软链",
+                                "desktop",
+                                authorized,
+                                true,
+                                "unlink_symlink",
+                                "cli_symlink",
+                                "cli-symlinks",
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn synthetic_entry(bundle_id: &str, name: &str, app_path: &Path, profile: &str) -> AppEntry {
+    AppEntry {
+        id: format!("macapp|{}", bundle_id.to_ascii_lowercase()),
+        name: name.into(),
+        publisher: profile.into(),
+        version: String::new(),
+        install_date: String::new(),
+        size_kb: 0,
+        install_location: app_path.to_string_lossy().into_owned(),
+        install_type: "macOS 应用 (.app)".into(),
+        uninstall_string: String::new(),
+        icon_source: None,
+        action_token: String::new(),
+        backup_profile: Some(profile.into()),
+        ai_profile: Some(profile.into()),
+        kind: "app".into(),
+        has_npm: false,
+        can_uninstall: false,
+        install: Install::MacApp {
+            bundle_id: bundle_id.into(),
+            app_path: app_path.to_path_buf(),
+        },
+        data_profile: Some(profile.into()),
+    }
+}
+
+pub fn scan(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool) -> ScanResult {
+    let mut c = Collector::new();
+    let (bundle_id, app_path) = bundle_identity(app);
+    let profile = if backup_only {
+        app.local_backup_profile()
+    } else {
+        app.data_profile.as_deref()
+    };
+    match profile {
+        Some("orca") => collect_orca_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("codex") => collect_codex_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("claude") => collect_claude_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("cursor") => collect_cursor_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("windsurf") => collect_windsurf_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("openclaw") => collect_openclaw_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("opencode") => collect_opencode_ecosystem(&mut c, authorized, backup_only, &app_path),
+        Some("antigravity") => {
+            collect_antigravity_ecosystem(&mut c, authorized, backup_only, &app_path);
+        }
+        _ => {
+            if let Some(bid) = bundle_id.as_deref() {
+                collect_generic_macos(&mut c, app, bid, &app_path, authorized, backup_only);
+            }
+        }
+    }
+
+    ScanResult {
+        plan_id: 0,
+        backup_only,
+        notice: None,
+        app_name: app.name.clone(),
+        ai_supported: app.ai_profile.is_some() || app.data_profile.is_some(),
+        items: c.items,
+        backup_dir: config.backup_dir.clone(),
+        zip_name: String::new(),
+        backup_before_delete: true,
+        symlink_guard: true,
+    }
+}
+
+pub fn synthetic_uninstalled_app(profile: &str) -> Option<AppEntry> {
+    let (bundle_id, name, app_path, id) = match profile.to_ascii_lowercase().as_str() {
+        "orca" => ("com.stablyai.orca", "Orca", "/Applications/Orca.app", "orca"),
+        "codex" => ("com.openai.codex", "Codex", "/Applications/Codex.app", "codex"),
+        "claude" => (
+            "com.anthropic.claudefordesktop",
+            "Claude",
+            "/Applications/Claude.app",
+            "claude",
+        ),
+        "cursor" => (
+            "com.todesktop.230313mzl4w4u92",
+            "Cursor",
+            "/Applications/Cursor.app",
+            "cursor",
+        ),
+        "windsurf" => (
+            "com.exafunction.windsurf",
+            "Windsurf",
+            "/Applications/Windsurf.app",
+            "windsurf",
+        ),
+        "openclaw" => (
+            "bot.molt.mac",
+            "OpenClaw",
+            "/Applications/OpenClaw.app",
+            "openclaw",
+        ),
+        "opencode" => (
+            "ai.opencode.desktop",
+            "OpenCode",
+            "/Applications/OpenCode.app",
+            "opencode",
+        ),
+        "antigravity" => (
+            "com.google.antigravity",
+            "Antigravity",
+            "/Applications/Antigravity.app",
+            "antigravity",
+        ),
+        _ => return None,
+    };
+    Some(synthetic_entry(bundle_id, name, Path::new(app_path), id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Fixture;
+
+    #[test]
+    fn synthetic_uninstalled_apps_cover_all_eight_macos_ecosystems() {
+        for profile in [
+            "orca",
+            "codex",
+            "claude",
+            "cursor",
+            "windsurf",
+            "openclaw",
+            "opencode",
+            "antigravity",
+        ] {
+            let app = synthetic_uninstalled_app(profile)
+                .unwrap_or_else(|| panic!("missing synthetic app for {profile}"));
+            assert_eq!(app.data_profile.as_deref(), Some(profile));
+            assert_eq!(app.ai_profile.as_deref(), Some(profile));
+        }
+        assert!(synthetic_uninstalled_app("nonexistent-app").is_none());
+    }
+
+    #[test]
+    fn protected_credentials_helper_marks_items_non_selectable() {
+        let fixture = Fixture::new();
+        let cred = fixture.path.join("auth.json");
+        fs::write(&cred, b"{\"token\":\"secret\"}").unwrap();
+
+        let mut c = Collector::new();
+        push_protected_if_exists(&mut c, &cred, "受保护凭据文件（auth.json）");
+        assert_eq!(c.items.len(), 1);
+        assert!(!c.items[0].selectable);
+        assert!(!c.items[0].backup);
+        assert_eq!(c.items[0].action_kind.as_deref(), Some("protected"));
+    }
+
+    #[test]
+    fn protected_git_workspace_detection_identifies_git_trees() {
+        let fixture = Fixture::new();
+        let workspace = fixture.path.join("orca");
+        let worktree = workspace.join("workspaces").join("mira").join("feat-x");
+        fs::create_dir_all(worktree.join(".git")).unwrap();
+        assert!(contains_git_repo(&workspace));
+
+        let plain = fixture.path.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        fs::write(plain.join("notes.txt"), b"hello").unwrap();
+        assert!(!contains_git_repo(&plain));
+    }
+
+    #[test]
+    fn collector_keeps_empty_subdirs_so_app_container_can_be_pruned() {
+        let fixture = Fixture::new();
+        let container = fixture.path.join("Application Support").join("orca");
+        let empty_sub = container.join("acp-tool-free");
+        fs::create_dir_all(&empty_sub).unwrap();
+
+        let mut c = Collector::new();
+        c.push_item(
+            &empty_sub,
+            "应用数据与运行时",
+            "ai",
+            true,
+            true,
+            "delete",
+            "app_data",
+            "app-support-other",
+            None,
+        );
+        assert_eq!(c.items.len(), 1);
+        assert_eq!(c.items[0].kind, "dir");
+
+        let backups = fixture.path.join("backups");
+        let plan = crate::clean::Plan::capture_multi(
+            77,
+            "macapp|com.stablyai.orca",
+            "Orca",
+            "orca",
+            backups,
+            &mut c.items,
+        )
+        .unwrap();
+        let selected = plan.all_group_ids();
+        let res = crate::clean::run(&plan, &selected);
+        assert!(res.ok, "{:?}", res.failure);
+        assert!(!empty_sub.exists());
+        assert!(!container.exists());
+    }
+}

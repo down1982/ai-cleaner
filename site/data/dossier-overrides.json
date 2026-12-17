@@ -1,0 +1,1989 @@
+{
+  "schema": 1,
+  "profiles": {
+    "orca": {
+      "displayName": "Orca",
+      "vendor": "Stably AI",
+      "category": "agent-desktop",
+      "riskLevel": "high",
+      "riskTag": "高侵入 · 跨 Agent 注入",
+      "summary": "跨 Agent 桌面编排与 Computer Use 工具，会在本机写入多套 SQLite 会话/Vault 库，并向 Codex、Claude、Antigravity 注入全局 Skills 与 Hooks。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Orca.app",
+          "~/Applications/Orca.app"
+        ],
+        "bundleIds": [
+          "com.stablyai.orca"
+        ],
+        "processes": [
+          "Orca",
+          "Orca Helper",
+          "Orca Helper (Renderer)",
+          "Orca Helper (GPU)",
+          "orca-daemon"
+        ],
+        "launchdPatterns": [
+          "*stablyai*orca*",
+          "*orca*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/orca/agent-session-domain.db*",
+          "~/Library/Application Support/orca/agent-session-attachments",
+          "~/Library/Application Support/orca/agent-session-runtimes",
+          "~/Library/Application Support/orca/ai-vault",
+          "~/Library/Application Support/orca/orchestration.db*",
+          "~/Library/Application Support/orca/bot-items.sqlite*",
+          "~/Library/Application Support/orca/bot-work.sqlite*",
+          "~/Library/Application Support/orca/bot-look-around.json",
+          "~/Library/Application Support/orca/profiles",
+          "~/Library/Application Support/orca/terminal-history",
+          "~/Library/Application Support/orca/claude-agent-view",
+          "~/Library/Application Support/orca/codex-accounts",
+          "~/Library/Application Support/orca/agent-model-catalog.db*",
+          "~/Library/Application Support/orca/mobile-notification-dismissals.db*",
+          "~/Library/Application Support/orca/orca-*.json",
+          "~/.orca/bots"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/orca",
+          "~/.orca"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/orca-updater",
+          "~/Library/Caches/com.stablyai.orca",
+          "~/Library/Caches/com.stablyai.orca.ShipIt",
+          "~/Library/HTTPStorages/com.stablyai.orca",
+          "~/Library/Preferences/com.stablyai.orca.plist",
+          "~/Library/Preferences/ByHost/com.stablyai.orca.*",
+          "~/Library/Saved Application State/com.stablyai.orca.savedState",
+          "~/Library/Logs/orca"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/orca",
+          "/opt/homebrew/bin/orca",
+          "~/.local/bin/orca"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.orca/agent-hooks",
+            "action": "delete_dir",
+            "note": "Orca 私自落盘的 Hook 脚本目录"
+          },
+          {
+            "target": "~/.agents/skills/{orca-cli,orca-computer-use,orchestration}",
+            "action": "delete_if_mentions_orca",
+            "note": "仅当 SKILL.md 明确属于 Orca 时删除，同时检查 ~/.codex/skills 与 ~/.claude/skills 同名目录"
+          },
+          {
+            "target": "~/.codex/hooks.json",
+            "action": "surgical_json_patch",
+            "note": "仅剔除命令/路径包含 .orca 或 orca 的 hook 条目，保留文件与其他 hook"
+          },
+          {
+            "target": "~/.gemini/config/hooks.json",
+            "action": "surgical_json_patch",
+            "note": "仅剔除指向 .orca/agent-hooks 的 Antigravity hook 条目"
+          },
+          {
+            "target": "~/.claude/settings.json & ~/.claude/hooks.json",
+            "action": "surgical_json_patch",
+            "note": "仅剔除包含 .orca 或 orca 的 hook/plugin 条目，禁止整文件删除"
+          },
+          {
+            "target": "~/.codex/config.toml",
+            "action": "surgical_toml_patch",
+            "note": "仅移除 [projects.\"~/.orca/bots\"] 及其相关 trust 表项，完整保留其余 Codex 配置"
+          }
+        ],
+        "protectedPaths": [
+          "~/orca（可能包含用户的 Git 仓库与 worktree，严禁自动删除）",
+          "第三方代理/自定义脚本（例如 ~/Library/Application Support/Gemini77/* 或非 Stably AI 组件）",
+          "~/.codex、~/.claude、~/.gemini/config 的主体配置与凭据文件"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'orca|stablyai' || echo 'NO_ORCA_PROCESS'",
+          "ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons 2>/dev/null | grep -iE 'orca|stablyai' || echo 'NO_ORCA_LAUNCHD'",
+          "which orca || echo 'NO_ORCA_CLI'",
+          "grep -rn -i 'orca' ~/.codex/hooks.json ~/.codex/config.toml ~/.gemini/config/hooks.json ~/.claude/settings.json ~/.claude/hooks.json ~/.agents/skills 2>/dev/null || echo 'NO_ORCA_INJECTION'",
+          "ls -la ~/Library/Application\\ Support/orca ~/.orca 2>/dev/null || echo 'NO_ORCA_APPDATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Orca (publisher: stablyai)",
+          "%LOCALAPPDATA%\\Programs\\Orca",
+          "%LOCALAPPDATA%\\orca-updater"
+        ],
+        "processes": [
+          "Orca.exe",
+          "orca-daemon.exe"
+        ],
+        "servicePatterns": [
+          "*Orca*",
+          "*stablyai*"
+        ],
+        "sessionPaths": [
+          "%APPDATA%\\orca\\agent-session-domain.db*",
+          "%APPDATA%\\orca\\agent-session-attachments",
+          "%APPDATA%\\orca\\orchestration.db*",
+          "%APPDATA%\\orca\\bot-items.sqlite*",
+          "%USERPROFILE%\\.orca\\bots"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\orca",
+          "%LOCALAPPDATA%\\orca",
+          "%LOCALAPPDATA%\\orca-updater",
+          "%USERPROFILE%\\.orca"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\orca\\Cache",
+          "%APPDATA%\\orca\\GPUCache",
+          "%APPDATA%\\orca\\Code Cache",
+          "%APPDATA%\\orca\\logs"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.orca\\agent-hooks",
+            "action": "delete_dir",
+            "note": "Orca 注入脚本目录"
+          },
+          {
+            "target": "%USERPROFILE%\\.agents\\skills\\{orca-cli,orca-computer-use,orchestration}",
+            "action": "delete_if_mentions_orca",
+            "note": "检查 SKILL.md 归属后移除 Orca skills"
+          },
+          {
+            "target": "%USERPROFILE%\\.codex\\hooks.json & config.toml",
+            "action": "surgical_patch",
+            "note": "仅剔除 .orca 相关 hook 与 bots trust 表项"
+          },
+          {
+            "target": "%USERPROFILE%\\.claude\\settings.json & %USERPROFILE%\\.gemini\\config\\hooks.json",
+            "action": "surgical_json_patch",
+            "note": "仅移除 Orca 条目，保留原有配置"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\orca（检查是否含 .git 仓库或工作区，严禁误删）",
+          "%USERPROFILE%\\.codex\\auth.json 与 %USERPROFILE%\\.claude 凭据"
+        ],
+        "verifyCommands": [
+          "Get-Process *orca* -ErrorAction SilentlyContinue",
+          "Get-ScheduledTask | Where-Object { $_.TaskName -match 'orca|stablyai' }",
+          "Test-Path \"$env:APPDATA\\orca\"; Test-Path \"$env:USERPROFILE\\.orca\""
+        ]
+      }
+    },
+    "codex": {
+      "displayName": "Codex",
+      "vendor": "OpenAI",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "含本地会话与认证凭据",
+      "summary": "OpenAI Codex CLI 与桌面端（及 MSIX / npm 分发形态），会话、归档与全局配置集中在 ~/.codex（或 $CODEX_HOME），清理时需注意保护 auth.json 与共享 skills。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Codex.app",
+          "~/Applications/Codex.app"
+        ],
+        "bundleIds": [
+          "com.openai.codex"
+        ],
+        "processes": [
+          "Codex",
+          "codex"
+        ],
+        "launchdPatterns": [
+          "*openai*codex*"
+        ],
+        "sessionPaths": [
+          "~/.codex/sessions",
+          "~/.codex/archived_sessions",
+          "~/.codex/history.jsonl",
+          "~/.codex/log"
+        ],
+        "dataPaths": [
+          "~/.codex",
+          "~/Library/Application Support/Codex",
+          "~/Library/Application Support/com.openai.codex"
+        ],
+        "cachePaths": [
+          "~/.codex/models_cache.json",
+          "~/Library/Caches/com.openai.codex",
+          "~/Library/Preferences/com.openai.codex.plist",
+          "~/Library/Saved Application State/com.openai.codex.savedState"
+        ],
+        "cliSymlinks": [
+          "npm uninstall -g @openai/codex @openai/codex-cli",
+          "brew uninstall --cask codex（如通过 Homebrew 安装）"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.codex/hooks.json & ~/.codex/config.toml",
+            "action": "backup_then_confirm",
+            "note": "含 MCP Server、项目信任列表与模型配置；如还需保留 CLI 请勿盲目删除"
+          }
+        ],
+        "protectedPaths": [
+          "~/.codex/auth.json（认证凭据，默认只做备份提示或跳过自动清理）",
+          "~/.agents/skills（多 Agent 共享目录，切勿整目录删除）",
+          "$CODEX_HOME（若设置自定义环境变量需先识别真实路径）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'codex' || echo 'NO_CODEX_PROCESS'",
+          "which codex || echo 'NO_CODEX_CLI'",
+          "npm list -g --depth=0 2>/dev/null | grep -i codex || echo 'NO_CODEX_NPM'",
+          "ls -la ~/.codex ~/Library/Application\\ Support/Codex 2>/dev/null || echo 'NO_CODEX_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "MSIX: OpenAI.Codex_2p2nqsd0c76g0",
+          "Win32: Codex (publisher: OpenAI)",
+          "npm: @openai/codex, @openai/codex-cli"
+        ],
+        "processes": [
+          "Codex.exe",
+          "codex.exe"
+        ],
+        "servicePatterns": [
+          "*OpenAI.Codex*"
+        ],
+        "sessionPaths": [
+          "%USERPROFILE%\\.codex\\sessions",
+          "%USERPROFILE%\\.codex\\archived_sessions",
+          "%USERPROFILE%\\.codex\\history.jsonl"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.codex",
+          "%APPDATA%\\Codex",
+          "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0"
+        ],
+        "cachePaths": [
+          "%USERPROFILE%\\.codex\\models_cache.json",
+          "%LOCALAPPDATA%\\Codex"
+        ],
+        "envOverrides": [
+          "CODEX_HOME"
+        ],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.codex\\config.toml & hooks.json",
+            "action": "backup_before_delete",
+            "note": "含 MCP 与 Sandbox 配置，务必先归档"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.codex\\auth.json（凭据）",
+          "%USERPROFILE%\\.agents\\skills（共享目录）",
+          "%CODEX_HOME% 自定义目录"
+        ],
+        "verifyCommands": [
+          "Get-AppxPackage *OpenAI.Codex*",
+          "npm list -g --depth=0 | Select-String codex",
+          "Test-Path \"$env:USERPROFILE\\.codex\""
+        ]
+      }
+    },
+    "claude": {
+      "displayName": "Claude / Claude Code",
+      "vendor": "Anthropic",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "桌面端与 CLI 共存 · 含项目会话",
+      "summary": "Anthropic Claude 桌面客户端与 Claude Code CLI，涉及桌面版 Electron 数据目录与 ~/.claude（或 $CLAUDE_CONFIG_DIR）中的项目会话、MCP 配置及 hooks。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Claude.app",
+          "~/Applications/Claude.app"
+        ],
+        "bundleIds": [
+          "com.anthropic.claudefordesktop"
+        ],
+        "processes": [
+          "Claude",
+          "Claude Helper",
+          "claude"
+        ],
+        "launchdPatterns": [
+          "*anthropic*claude*"
+        ],
+        "sessionPaths": [
+          "~/.claude/projects",
+          "~/.claude/history.jsonl",
+          "~/.claude/todos",
+          "~/.claude/plans"
+        ],
+        "dataPaths": [
+          "~/.claude",
+          "~/Library/Application Support/Claude",
+          "~/Library/Application Support/com.anthropic.claudefordesktop"
+        ],
+        "cachePaths": [
+          "~/.claude/shell-snapshots",
+          "~/Library/Caches/com.anthropic.claudefordesktop",
+          "~/Library/Caches/com.anthropic.claudefordesktop.ShipIt",
+          "~/Library/HTTPStorages/com.anthropic.claudefordesktop",
+          "~/Library/Preferences/com.anthropic.claudefordesktop.plist",
+          "~/Library/Saved Application State/com.anthropic.claudefordesktop.savedState",
+          "~/Library/Logs/Claude"
+        ],
+        "cliSymlinks": [
+          "npm uninstall -g @anthropic-ai/claude-code",
+          "~/.local/bin/claude 或 /usr/local/bin/claude（若为独立安装脚本写入）"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.claude.json",
+            "action": "backup_then_confirm",
+            "note": "保存全局 MCP 服务器、项目审批记录与 CLI 状态，按需归档后再移除"
+          },
+          {
+            "target": "~/.claude/settings.json",
+            "action": "backup_then_confirm",
+            "note": "含权限规则、环境变量与 hooks"
+          }
+        ],
+        "protectedPaths": [
+          "~/.claude/.credentials.json 与钥匙串登录凭据",
+          "$CLAUDE_CONFIG_DIR 自定义配置目录",
+          "~/.agents/skills 共享技能目录"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'claude|anthropic' || echo 'NO_CLAUDE_PROCESS'",
+          "which claude || echo 'NO_CLAUDE_CLI'",
+          "ls -la ~/Library/Application\\ Support/Claude ~/.claude ~/.claude.json 2>/dev/null || echo 'NO_CLAUDE_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Claude (publisher: Anthropic / Anthropic, PBC)",
+          "npm: @anthropic-ai/claude-code"
+        ],
+        "processes": [
+          "Claude.exe",
+          "claude.exe"
+        ],
+        "servicePatterns": [
+          "*Anthropic*Claude*"
+        ],
+        "sessionPaths": [
+          "%USERPROFILE%\\.claude\\projects",
+          "%USERPROFILE%\\.claude\\history.jsonl",
+          "%USERPROFILE%\\.claude\\todos"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.claude",
+          "%USERPROFILE%\\.claude.json",
+          "%APPDATA%\\Claude",
+          "%LOCALAPPDATA%\\AnthropicClaude"
+        ],
+        "cachePaths": [
+          "%USERPROFILE%\\.claude\\shell-snapshots",
+          "%APPDATA%\\Claude\\Cache",
+          "%APPDATA%\\Claude\\logs"
+        ],
+        "envOverrides": [
+          "CLAUDE_CONFIG_DIR"
+        ],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.claude.json & settings.json",
+            "action": "backup_before_delete",
+            "note": "含 MCP 服务器清单与权限审批记录"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.claude\\.credentials.json",
+          "%CLAUDE_CONFIG_DIR% 自定义目录"
+        ],
+        "verifyCommands": [
+          "Get-Process *claude* -ErrorAction SilentlyContinue",
+          "npm list -g --depth=0 | Select-String claude-code",
+          "Test-Path \"$env:APPDATA\\Claude\"; Test-Path \"$env:USERPROFILE\\.claude\""
+        ]
+      }
+    },
+    "antigravity": {
+      "displayName": "Antigravity",
+      "vendor": "Google",
+      "category": "agent-desktop",
+      "riskLevel": "medium",
+      "riskTag": "含工作区记忆、Brain 产物与 MCP 插件配置",
+      "summary": "Google Antigravity 智能体开发环境，会话、Brain 产物、自定义规则与插件集中在 ~/.gemini/antigravity、~/.gemini/config 与 Application Support/Antigravity。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Antigravity.app"
+        ],
+        "bundleIds": [
+          "com.google.antigravity"
+        ],
+        "processes": [
+          "Antigravity",
+          "Antigravity Helper",
+          "language_server_macos"
+        ],
+        "launchdPatterns": [
+          "*google*antigravity*"
+        ],
+        "sessionPaths": [
+          "~/.gemini/antigravity/brain",
+          "~/.gemini/antigravity/conversations",
+          "~/.gemini/antigravity/knowledge",
+          "~/Library/Application Support/Antigravity/User/workspaceStorage",
+          "~/Library/Application Support/Antigravity/User/globalStorage"
+        ],
+        "dataPaths": [
+          "~/.gemini/antigravity",
+          "~/.gemini/config",
+          "~/Library/Application Support/Antigravity"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.google.antigravity*",
+          "~/Library/Application Support/Antigravity/Cache",
+          "~/Library/Application Support/Antigravity/CachedData",
+          "~/Library/Application Support/Antigravity/logs",
+          "~/Library/Saved Application State/com.google.antigravity.savedState"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/agy",
+          "~/.local/bin/agy"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.gemini/config/hooks.json & ~/.gemini/config/plugins",
+            "action": "backup_then_confirm",
+            "note": "如与 Gemini CLI 共用 ~/.gemini，切勿无差别清空整个 ~/.gemini 目录"
+          }
+        ],
+        "protectedPaths": [
+          "~/.gemini/settings.json（若同时使用 Gemini CLI）",
+          "用户工作区项目目录（如 ~/_Workspace/...）",
+          "~/.gemini/config/rules（用户手写规则）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'antigravity' || echo 'NO_AGY_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/Antigravity ~/.gemini/antigravity 2>/dev/null || echo 'NO_AGY_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Antigravity (publisher: Google)"
+        ],
+        "processes": [
+          "Antigravity.exe",
+          "language_server_windows_x64.exe"
+        ],
+        "servicePatterns": [
+          "*Antigravity*"
+        ],
+        "sessionPaths": [
+          "%USERPROFILE%\\.gemini\\antigravity\\brain",
+          "%USERPROFILE%\\.gemini\\antigravity\\conversations",
+          "%APPDATA%\\Antigravity\\User\\workspaceStorage"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.gemini\\antigravity",
+          "%USERPROFILE%\\.gemini\\config",
+          "%APPDATA%\\Antigravity",
+          "%LOCALAPPDATA%\\Programs\\Antigravity"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\Antigravity\\Cache",
+          "%APPDATA%\\Antigravity\\CachedData",
+          "%APPDATA%\\Antigravity\\logs"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.gemini\\config",
+            "action": "backup_then_confirm",
+            "note": "可能被其他 Gemini 生态工具共享"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.gemini\\settings.json（Gemini CLI 配置）",
+          "用户代码仓库目录"
+        ],
+        "verifyCommands": [
+          "Get-Process *Antigravity* -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:APPDATA\\Antigravity\"; Test-Path \"$env:USERPROFILE\\.gemini\\antigravity\""
+        ]
+      }
+    },
+    "cursor": {
+      "displayName": "Cursor",
+      "vendor": "Anysphere",
+      "category": "ide",
+      "riskLevel": "medium",
+      "riskTag": "IDE 扩展、工作区记忆与本地状态",
+      "summary": "Anysphere Cursor AI IDE，包含独立扩展目录 ~/.cursor、Electron 用户数据与全局状态库 state.vscdb（含 Composer/Chat 历史）。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Cursor.app"
+        ],
+        "bundleIds": [
+          "com.todesktop.230313mzl4w4u92"
+        ],
+        "processes": [
+          "Cursor",
+          "Cursor Helper",
+          "CursorUIViewService"
+        ],
+        "launchdPatterns": [
+          "*todesktop*230313mzl4w4u92*",
+          "*cursor*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb*",
+          "~/Library/Application Support/Cursor/User/workspaceStorage",
+          "~/.cursor/chats",
+          "~/.cursor/projects"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Cursor",
+          "~/.cursor"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.todesktop.230313mzl4w4u92*",
+          "~/Library/Application Support/Cursor/Cache",
+          "~/Library/Application Support/Cursor/CachedData",
+          "~/Library/Application Support/Cursor/logs",
+          "~/Library/Preferences/com.todesktop.230313mzl4w4u92.plist",
+          "~/Library/Saved Application State/com.todesktop.230313mzl4w4u92.savedState"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/cursor",
+          "~/.local/bin/cursor"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.cursor/mcp.json & ~/.cursor/extensions",
+            "action": "backup_before_delete",
+            "note": "含自定义 MCP 配置和扩展列表，删除前务必归档"
+          }
+        ],
+        "protectedPaths": [
+          "用户工作区项目代码",
+          "~/Library/Application Support/Code（VS Code 原版目录，勿混淆）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'Cursor' || echo 'NO_CURSOR_PROCESS'",
+          "which cursor || echo 'NO_CURSOR_CLI'",
+          "ls -la ~/Library/Application\\ Support/Cursor ~/.cursor 2>/dev/null || echo 'NO_CURSOR_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Cursor (publisher: Anysphere)",
+          "%LOCALAPPDATA%\\Programs\\cursor"
+        ],
+        "processes": [
+          "Cursor.exe"
+        ],
+        "servicePatterns": [
+          "*Cursor*"
+        ],
+        "sessionPaths": [
+          "%APPDATA%\\Cursor\\User\\globalStorage\\state.vscdb*",
+          "%APPDATA%\\Cursor\\User\\workspaceStorage",
+          "%USERPROFILE%\\.cursor\\chats"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Cursor",
+          "%USERPROFILE%\\.cursor",
+          "%LOCALAPPDATA%\\Programs\\cursor"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\Cursor\\Cache",
+          "%APPDATA%\\Cursor\\CachedData",
+          "%LOCALAPPDATA%\\cursor-updater"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.cursor\\mcp.json",
+            "action": "backup_before_delete",
+            "note": "MCP 与扩展配置"
+          }
+        ],
+        "protectedPaths": [
+          "%APPDATA%\\Code（VS Code 配置）"
+        ],
+        "verifyCommands": [
+          "Get-Process *Cursor* -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:APPDATA\\Cursor\"; Test-Path \"$env:USERPROFILE\\.cursor\""
+        ]
+      }
+    },
+    "windsurf": {
+      "displayName": "Windsurf",
+      "vendor": "Codeium",
+      "category": "ide",
+      "riskLevel": "medium",
+      "riskTag": "含 Cascade 会话与 Codeium 索引",
+      "summary": "Codeium Windsurf IDE，包含 Cascade 对话状态、本地代码向量索引 ~/.codeium/windsurf 与 Electron 配置目录。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Windsurf.app"
+        ],
+        "bundleIds": [
+          "com.exafunction.windsurf"
+        ],
+        "processes": [
+          "Windsurf",
+          "Windsurf Helper",
+          "language_server_macos"
+        ],
+        "launchdPatterns": [
+          "*exafunction*windsurf*",
+          "*codeium*"
+        ],
+        "sessionPaths": [
+          "~/.codeium/windsurf/cascade",
+          "~/.codeium/windsurf/memories",
+          "~/Library/Application Support/Windsurf/User/workspaceStorage",
+          "~/Library/Application Support/Windsurf/User/globalStorage"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Windsurf",
+          "~/.codeium/windsurf",
+          "~/.windsurf"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.exafunction.windsurf*",
+          "~/Library/Preferences/com.exafunction.windsurf.plist",
+          "~/Library/Saved Application State/com.exafunction.windsurf.savedState",
+          "~/Library/Logs/Windsurf"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/windsurf"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.codeium",
+            "action": "backup_then_confirm",
+            "note": "若同时在其他 IDE 中使用 Codeium 插件，仅清理 ~/.codeium/windsurf 子目录"
+          }
+        ],
+        "protectedPaths": [
+          "其他 IDE 的 ~/.codeium 插件配置（非 windsurf 子目录）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'windsurf' || echo 'NO_WINDSURF_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/Windsurf ~/.codeium/windsurf 2>/dev/null || echo 'NO_WINDSURF_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Windsurf (publisher: Codeium)",
+          "%LOCALAPPDATA%\\Programs\\Windsurf"
+        ],
+        "processes": [
+          "Windsurf.exe"
+        ],
+        "servicePatterns": [
+          "*Windsurf*"
+        ],
+        "sessionPaths": [
+          "%USERPROFILE%\\.codeium\\windsurf\\cascade",
+          "%USERPROFILE%\\.codeium\\windsurf\\memories",
+          "%APPDATA%\\Windsurf\\User\\workspaceStorage"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Windsurf",
+          "%USERPROFILE%\\.codeium\\windsurf",
+          "%USERPROFILE%\\.windsurf"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\Windsurf\\Cache",
+          "%APPDATA%\\Windsurf\\CachedData",
+          "%APPDATA%\\Windsurf\\logs"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json",
+            "action": "backup_before_delete",
+            "note": "Windsurf MCP 配置"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.codeium 下其他 IDE 插件目录"
+        ],
+        "verifyCommands": [
+          "Get-Process *Windsurf* -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:APPDATA\\Windsurf\""
+        ]
+      }
+    },
+    "chatgpt": {
+      "displayName": "ChatGPT",
+      "vendor": "OpenAI",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "桌面端缓存 · 伴随 Agent Bridge",
+      "summary": "OpenAI ChatGPT 桌面端，主要数据在 Application Support / AppData 与 Group Containers，部分环境会挂接本地工作区伴侣或 CodexCLI。",
+      "macos": {
+        "appPaths": [
+          "/Applications/ChatGPT.app"
+        ],
+        "bundleIds": [
+          "com.openai.chat"
+        ],
+        "processes": [
+          "ChatGPT",
+          "ChatGPTAtlas",
+          "CodexCLI"
+        ],
+        "launchdPatterns": [
+          "*openai*chat*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/com.openai.chat",
+          "~/Library/Group Containers/group.com.openai.chat"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/com.openai.chat",
+          "~/Library/Group Containers/group.com.openai.chat",
+          "~/Library/Containers/com.openai.chat"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/com.openai.chat",
+          "~/Library/HTTPStorages/com.openai.chat",
+          "~/Library/Preferences/com.openai.chat.plist",
+          "~/Library/Saved Application State/com.openai.chat.savedState"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "~/.codex（独立 Codex CLI 数据目录，除非同时指定卸载 Codex）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'ChatGPT|com.openai.chat' || echo 'NO_CHATGPT_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/com.openai.chat ~/Library/Preferences/com.openai.chat.plist 2>/dev/null || echo 'NO_CHATGPT_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: ChatGPT (publisher: OpenAI)",
+          "Microsoft Store / MSIX: OpenAI.ChatGPT-Desktop"
+        ],
+        "processes": [
+          "ChatGPT.exe"
+        ],
+        "servicePatterns": [
+          "*ChatGPT*"
+        ],
+        "sessionPaths": [
+          "%LOCALAPPDATA%\\Packages\\OpenAI.ChatGPT-Desktop_*\\LocalCache",
+          "%APPDATA%\\ChatGPT"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\ChatGPT",
+          "%LOCALAPPDATA%\\ChatGPT"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\ChatGPT\\Cache",
+          "%APPDATA%\\ChatGPT\\GPUCache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "%USERPROFILE%\\.codex（独立 Codex CLI 数据）"
+        ],
+        "verifyCommands": [
+          "Get-Process *ChatGPT* -ErrorAction SilentlyContinue",
+          "Get-AppxPackage *ChatGPT*"
+        ]
+      }
+    },
+    "opencode": {
+      "displayName": "OpenCode",
+      "vendor": "OpenCode / SST",
+      "category": "cli",
+      "riskLevel": "medium",
+      "riskTag": "XDG 会话库与多包管理器形态",
+      "summary": "开源终端 AI 编程代理（npm 包 opencode-ai / @opencode/cli / @opencode-ai/cli 或 Homebrew 二进制），遵循 XDG 目录规范存储会话与凭证。",
+      "macos": {
+        "appPaths": [
+          "/Applications/OpenCode.app"
+        ],
+        "bundleIds": [
+          "ai.opencode.desktop"
+        ],
+        "processes": [
+          "opencode",
+          "OpenCode"
+        ],
+        "launchdPatterns": [
+          "*opencode*"
+        ],
+        "sessionPaths": [
+          "~/.local/share/opencode",
+          "~/.local/state/opencode"
+        ],
+        "dataPaths": [
+          "~/.config/opencode",
+          "~/.local/share/opencode",
+          "~/.local/state/opencode",
+          "~/Library/Application Support/opencode"
+        ],
+        "cachePaths": [
+          "~/.cache/opencode",
+          "~/Library/Caches/opencode"
+        ],
+        "cliSymlinks": [
+          "npm uninstall -g opencode-ai @opencode/cli @opencode-ai/cli",
+          "~/.opencode/bin/opencode"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.config/opencode/opencode.json",
+            "action": "backup_before_delete",
+            "note": "含自定义 Provider、MCP 与模型配置"
+          }
+        ],
+        "protectedPaths": [
+          "~/.local/share/opencode/auth.json（API/OAuth 凭据，默认提示或先加密归档）"
+        ],
+        "verifyCommands": [
+          "which opencode || echo 'NO_OPENCODE_CLI'",
+          "npm list -g --depth=0 2>/dev/null | grep -i opencode || echo 'NO_OPENCODE_NPM'",
+          "ls -la ~/.config/opencode ~/.local/share/opencode 2>/dev/null || echo 'NO_OPENCODE_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "npm: opencode-ai, @opencode/cli, @opencode-ai/cli"
+        ],
+        "processes": [
+          "opencode.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%LOCALAPPDATA%\\opencode",
+          "%USERPROFILE%\\.local\\share\\opencode"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.config\\opencode",
+          "%USERPROFILE%\\.local\\share\\opencode",
+          "%APPDATA%\\opencode"
+        ],
+        "cachePaths": [
+          "%LOCALAPPDATA%\\opencode-cache",
+          "%USERPROFILE%\\.cache\\opencode"
+        ],
+        "envOverrides": [
+          "XDG_CONFIG_HOME",
+          "XDG_DATA_HOME"
+        ],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "auth.json API 凭据"
+        ],
+        "verifyCommands": [
+          "where.exe opencode",
+          "npm list -g --depth=0 | Select-String opencode"
+        ]
+      }
+    },
+    "gemini-cli": {
+      "displayName": "Gemini CLI",
+      "vendor": "Google",
+      "category": "cli",
+      "riskLevel": "medium",
+      "riskTag": "共享 ~/.gemini 目录 · 注意隔离 Antigravity",
+      "summary": "Google 官方 @google/gemini-cli 命令行代理，配置和记忆存储在 ~/.gemini，卸载时严禁误删 Antigravity 共用子目录。",
+      "macos": {
+        "appPaths": [],
+        "bundleIds": [],
+        "processes": [
+          "gemini"
+        ],
+        "launchdPatterns": [],
+        "sessionPaths": [
+          "~/.gemini/tmp",
+          "~/.gemini/history",
+          "~/.gemini/GEMINI.md"
+        ],
+        "dataPaths": [
+          "~/.gemini/settings.json",
+          "~/.gemini/oauth_creds.json",
+          "~/.gemini/tmp"
+        ],
+        "cachePaths": [
+          "~/.gemini/telemetry.log"
+        ],
+        "cliSymlinks": [
+          "npm uninstall -g @google/gemini-cli",
+          "brew uninstall gemini-cli（如通过 Homebrew 安装）"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/.gemini/settings.json",
+            "action": "backup_then_confirm",
+            "note": "含 MCP Server 与身份配置，需先归档"
+          }
+        ],
+        "protectedPaths": [
+          "~/.gemini/antigravity（Antigravity 应用专属目录，严禁整删 ~/.gemini）",
+          "~/.gemini/config（Antigravity 配置与插件目录）",
+          "~/.gemini/oauth_creds.json（凭据，仅备份后按需清理）"
+        ],
+        "verifyCommands": [
+          "which gemini || echo 'NO_GEMINI_CLI'",
+          "npm list -g --depth=0 2>/dev/null | grep -i gemini-cli || echo 'NO_GEMINI_NPM'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "npm: @google/gemini-cli"
+        ],
+        "processes": [
+          "gemini.cmd",
+          "node.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%USERPROFILE%\\.gemini\\tmp",
+          "%USERPROFILE%\\.gemini\\GEMINI.md"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.gemini\\settings.json",
+          "%USERPROFILE%\\.gemini\\tmp"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "%USERPROFILE%\\.gemini\\antigravity 与 config（Antigravity 共用目录，严禁整删 .gemini）"
+        ],
+        "verifyCommands": [
+          "npm list -g --depth=0 | Select-String gemini-cli",
+          "Test-Path \"$env:USERPROFILE\\.gemini\\settings.json\""
+        ]
+      }
+    },
+    "openclaw": {
+      "displayName": "OpenClaw",
+      "vendor": "OpenClaw",
+      "category": "cli",
+      "riskLevel": "high",
+      "riskTag": "含常驻 Gateway 守护服务与多通道会话",
+      "summary": "本地多通道 AI 网关与 CLI（npm: openclaw），通常会在 macOS LaunchAgents 或 Windows 计划任务注册常驻 gateway 服务。",
+      "macos": {
+        "appPaths": [
+          "/Applications/OpenClaw.app"
+        ],
+        "bundleIds": [
+          "bot.molt.mac",
+          "ai.openclaw.mac"
+        ],
+        "processes": [
+          "openclaw",
+          "openclaw-gateway",
+          "OpenClaw"
+        ],
+        "launchdPatterns": [
+          "*openclaw*",
+          "*molt*"
+        ],
+        "sessionPaths": [
+          "~/.openclaw/agents",
+          "~/.openclaw/sessions",
+          "~/.openclaw/workspace",
+          "~/.openclaw/memory"
+        ],
+        "dataPaths": [
+          "~/.openclaw",
+          "~/Library/Application Support/OpenClaw"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*openclaw*",
+          "~/Library/Logs/OpenClaw",
+          "/tmp/openclaw"
+        ],
+        "cliSymlinks": [
+          "npm uninstall -g openclaw",
+          "openclaw daemon uninstall（如服务仍在运行优先停用）"
+        ],
+        "injectedComponents": [
+          {
+            "target": "~/Library/LaunchAgents/*openclaw*.plist",
+            "action": "bootout_and_delete",
+            "note": "必须先执行 launchctl bootout 停止网关守护进程再备份删除"
+          }
+        ],
+        "protectedPaths": [
+          "~/.openclaw/openclaw.json（含通道 Token/API Key，务必完整归档，勿明文输出到日志）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'openclaw' || echo 'NO_OPENCLAW_PROCESS'",
+          "launchctl list | grep -i openclaw || echo 'NO_OPENCLAW_LAUNCHD'",
+          "npm list -g --depth=0 2>/dev/null | grep -i openclaw || echo 'NO_OPENCLAW_NPM'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "npm: openclaw"
+        ],
+        "processes": [
+          "openclaw.exe",
+          "node.exe"
+        ],
+        "servicePatterns": [
+          "*OpenClaw*"
+        ],
+        "sessionPaths": [
+          "%USERPROFILE%\\.openclaw\\agents",
+          "%USERPROFILE%\\.openclaw\\sessions",
+          "%USERPROFILE%\\.openclaw\\workspace"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.openclaw"
+        ],
+        "cachePaths": [
+          "%TEMP%\\openclaw"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "ScheduledTask / Startup: OpenClaw Gateway",
+            "action": "unregister_task",
+            "note": "先停止计划任务与后台网关"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.openclaw\\openclaw.json（敏感配置与凭据，切勿泄露原文）"
+        ],
+        "verifyCommands": [
+          "Get-ScheduledTask | Where-Object { $_.TaskName -match 'openclaw' }",
+          "npm list -g --depth=0 | Select-String openclaw"
+        ]
+      }
+    },
+    "trae-cn": {
+      "displayName": "TRAE CN",
+      "vendor": "字节跳动 / 北京引力弹弓",
+      "category": "ide",
+      "riskLevel": "medium",
+      "riskTag": "IDE 工作区数据与扩展目录",
+      "summary": "字节跳动 TRAE 国内版 AI IDE，在 macOS/Windows 下均维护独立的 User/workspaceStorage 与 ~/.trae-cn 目录。",
+      "macos": {
+        "appPaths": [
+          "/Applications/TRAE CN.app",
+          "/Applications/TRAE.app"
+        ],
+        "bundleIds": [
+          "cn.trae.app",
+          "com.trae.app"
+        ],
+        "processes": [
+          "TRAE CN",
+          "TRAE CN Helper"
+        ],
+        "launchdPatterns": [
+          "*trae*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/TRAE CN/User/workspaceStorage",
+          "~/Library/Application Support/TRAE CN/User/globalStorage",
+          "~/.trae-cn"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/TRAE CN",
+          "~/.trae-cn"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/cn.trae.app*",
+          "~/Library/Preferences/cn.trae.app.plist",
+          "~/Library/Saved Application State/cn.trae.app.savedState",
+          "~/Library/Logs/TRAE CN"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/trae-cn"
+        ],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户工作区项目代码目录"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'TRAE' || echo 'NO_TRAE_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/TRAE\\ CN ~/.trae-cn 2>/dev/null || echo 'NO_TRAE_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: TRAE CN (User) (publisher: Beijing Yinli Catapult Technology Co., Ltd.)"
+        ],
+        "processes": [
+          "TRAE CN.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\TRAE CN\\User\\workspaceStorage",
+          "%APPDATA%\\TRAE CN\\User\\globalStorage"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\TRAE CN",
+          "%USERPROFILE%\\.trae-cn",
+          "%LOCALAPPDATA%\\Programs\\TRAE CN"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\TRAE CN\\Cache",
+          "%APPDATA%\\TRAE CN\\CachedData"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户项目源码目录"
+        ],
+        "verifyCommands": [
+          "Get-Process '*TRAE*' -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:APPDATA\\TRAE CN\""
+        ]
+      }
+    },
+    "qoder": {
+      "displayName": "Qoder",
+      "vendor": "Qoder",
+      "category": "ide",
+      "riskLevel": "medium",
+      "riskTag": "AI IDE 状态与扩展存储",
+      "summary": "Qoder AI IDE，包含本地工作区存储、扩展配置与 ~/.qoder 用户目录。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Qoder.app"
+        ],
+        "bundleIds": [
+          "com.qoder.app"
+        ],
+        "processes": [
+          "Qoder",
+          "Qoder Helper"
+        ],
+        "launchdPatterns": [
+          "*qoder*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Qoder/User/workspaceStorage",
+          "~/Library/Application Support/Qoder/User/globalStorage",
+          "~/.qoder"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Qoder",
+          "~/.qoder"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*qoder*",
+          "~/Library/Logs/Qoder"
+        ],
+        "cliSymlinks": [
+          "/usr/local/bin/qoder"
+        ],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户工作区源码"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'qoder' || echo 'NO_QODER_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/Qoder ~/.qoder 2>/dev/null || echo 'NO_QODER_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Qoder (publisher: Qoder)"
+        ],
+        "processes": [
+          "Qoder.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\Qoder\\User\\workspaceStorage",
+          "%USERPROFILE%\\.qoder"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Qoder",
+          "%USERPROFILE%\\.qoder",
+          "%LOCALAPPDATA%\\Programs\\Qoder"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\Qoder\\Cache",
+          "%APPDATA%\\Qoder\\logs"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户工作区源码"
+        ],
+        "verifyCommands": [
+          "Get-Process *Qoder* -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:APPDATA\\Qoder\""
+        ]
+      }
+    },
+    "zcode": {
+      "displayName": "ZCode",
+      "vendor": "ZCode",
+      "category": "ide",
+      "riskLevel": "low",
+      "riskTag": "IDE 用户配置与工作区缓存",
+      "summary": "ZCode AI 编辑器/开发助手，遵循标准 Electron / VS Code 分支目录布局。",
+      "macos": {
+        "appPaths": [
+          "/Applications/ZCode.app"
+        ],
+        "bundleIds": [
+          "com.zcode.app"
+        ],
+        "processes": [
+          "ZCode"
+        ],
+        "launchdPatterns": [
+          "*zcode*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/ZCode/User/workspaceStorage",
+          "~/.zcode"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/ZCode",
+          "~/.zcode"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*zcode*",
+          "~/Library/Logs/ZCode"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户源码项目"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'zcode' || echo 'NO_ZCODE_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: ZCode (publisher: ZCode)"
+        ],
+        "processes": [
+          "ZCode.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\ZCode\\User\\workspaceStorage"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\ZCode",
+          "%USERPROFILE%\\.zcode"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\ZCode\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process *ZCode* -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "workbuddy": {
+      "displayName": "WorkBuddy",
+      "vendor": "Tencent",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "腾讯桌面 AI 助手",
+      "summary": "腾讯 WorkBuddy 桌面客户端，本地会话、偏好设置与 Electron 缓存集中在 Application Support / AppData。",
+      "macos": {
+        "appPaths": [
+          "/Applications/WorkBuddy.app"
+        ],
+        "bundleIds": [
+          "com.tencent.workbuddy"
+        ],
+        "processes": [
+          "WorkBuddy"
+        ],
+        "launchdPatterns": [
+          "*workbuddy*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/WorkBuddy"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/WorkBuddy",
+          "~/.workbuddy"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*workbuddy*",
+          "~/Library/Logs/WorkBuddy"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "企业内部附件与下载保存目录"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'workbuddy' || echo 'NO_WORKBUDDY_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: WorkBuddy (publisher: Tencent Technology (Shenzhen) Company Limited)"
+        ],
+        "processes": [
+          "WorkBuddy.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\WorkBuddy"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\WorkBuddy",
+          "%LOCALAPPDATA%\\WorkBuddy"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\WorkBuddy\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process *WorkBuddy* -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "workbuddy-ai": {
+      "displayName": "WorkBuddy AI",
+      "vendor": "Tencent",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "腾讯 WorkBuddy AI 分支版本",
+      "summary": "腾讯 WorkBuddy AI 客户端分支包，卸载时需同时检出 WorkBuddy AI 与共享 Electron 缓存。",
+      "macos": {
+        "appPaths": [
+          "/Applications/WorkBuddy AI.app"
+        ],
+        "bundleIds": [
+          "com.tencent.workbuddy.ai"
+        ],
+        "processes": [
+          "WorkBuddy AI"
+        ],
+        "launchdPatterns": [
+          "*workbuddy*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/WorkBuddy AI"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/WorkBuddy AI"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*workbuddy*",
+          "~/Library/Logs/WorkBuddy AI"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "pgrep -fl -i 'workbuddy' || echo 'NO_WORKBUDDY_AI_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: WorkBuddy AI (publisher: Tencent Technology (Shenzhen) Company Limited)"
+        ],
+        "processes": [
+          "WorkBuddy AI.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\WorkBuddy AI"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\WorkBuddy AI",
+          "%LOCALAPPDATA%\\WorkBuddy AI"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\WorkBuddy AI\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process '*WorkBuddy*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "doubao": {
+      "displayName": "豆包 (Doubao)",
+      "vendor": "字节跳动 / 北京春天智云",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "桌面端伴侣 · 划词/悬浮驻留进程",
+      "summary": "字节跳动豆包桌面端，通常带开机自启与常驻划词助手进程，需先退出主程序与 LaunchAgent/计划任务再清理数据。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Doubao.app",
+          "/Applications/豆包.app"
+        ],
+        "bundleIds": [
+          "com.bot.pc.doubao",
+          "com.bytedance.doubao"
+        ],
+        "processes": [
+          "Doubao",
+          "豆包",
+          "Doubao Helper"
+        ],
+        "launchdPatterns": [
+          "*doubao*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Doubao"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Doubao",
+          "~/Library/Application Support/豆包"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*doubao*",
+          "~/Library/Preferences/*doubao*.plist",
+          "~/Library/Logs/Doubao"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户保存的本地文档与下载文件"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'doubao|豆包' || echo 'NO_DOUBAO_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: 豆包 (publisher: Beijing Chuntian Zhiyun Technology Co., Ltd.)"
+        ],
+        "processes": [
+          "Doubao.exe"
+        ],
+        "servicePatterns": [
+          "*Doubao*"
+        ],
+        "sessionPaths": [
+          "%APPDATA%\\Doubao",
+          "%LOCALAPPDATA%\\Doubao"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Doubao",
+          "%LOCALAPPDATA%\\Doubao"
+        ],
+        "cachePaths": [
+          "%LOCALAPPDATA%\\Doubao\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process *Doubao* -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "volit": {
+      "displayName": "Volit AI Assistant",
+      "vendor": "volit",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "桌面 AI 助手",
+      "summary": "Volit 桌面 AI 助手，主程序与本地会话配置位于 Application Support / AppData。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Volit AI Assistant.app",
+          "/Applications/Volit.app"
+        ],
+        "bundleIds": [
+          "com.volit.assistant"
+        ],
+        "processes": [
+          "Volit",
+          "Volit AI Assistant"
+        ],
+        "launchdPatterns": [
+          "*volit*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Volit"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Volit",
+          "~/Library/Application Support/Volit AI Assistant"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*volit*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "pgrep -fl -i 'volit' || echo 'NO_VOLIT_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Volit AI Assistant (publisher: volit)"
+        ],
+        "processes": [
+          "Volit AI Assistant.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\Volit AI Assistant"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Volit AI Assistant",
+          "%LOCALAPPDATA%\\Volit AI Assistant"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\Volit AI Assistant\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process *Volit* -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "t3-code": {
+      "displayName": "T3 Code (Beta)",
+      "vendor": "T3 Tools",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "Coding Agent GUI",
+      "summary": "T3 Tools 出品的编码智能体桌面应用（测试版），本地工作流状态与会话保存在应用数据目录。",
+      "macos": {
+        "appPaths": [
+          "/Applications/T3 Code.app",
+          "/Applications/T3 Code (Beta).app"
+        ],
+        "bundleIds": [
+          "com.t3tools.t3code"
+        ],
+        "processes": [
+          "T3 Code"
+        ],
+        "launchdPatterns": [
+          "*t3code*",
+          "*t3tools*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/T3 Code",
+          "~/.t3"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/T3 Code",
+          "~/Library/Application Support/T3 Code (Beta)",
+          "~/.t3"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*t3*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "用户本地 Git 项目目录"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 't3 code|t3code' || echo 'NO_T3CODE_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: T3 Code (Beta) (publisher: T3 Tools)"
+        ],
+        "processes": [
+          "T3 Code.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\T3 Code (Beta)"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\T3 Code (Beta)",
+          "%LOCALAPPDATA%\\T3 Code"
+        ],
+        "cachePaths": [
+          "%APPDATA%\\T3 Code (Beta)\\Cache"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process '*T3 Code*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "warp": {
+      "displayName": "Warp",
+      "vendor": "Denver Technologies / Warp",
+      "category": "cli",
+      "riskLevel": "medium",
+      "riskTag": "现代 AI 终端 · 含本地命令库与 AI 历史",
+      "summary": "Warp 智能终端，本地 SQLite 命令历史、工作流、主题和 AI 对话状态保存在 ~/.warp 与 Application Support。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Warp.app"
+        ],
+        "bundleIds": [
+          "dev.warp.Warp-Stable"
+        ],
+        "processes": [
+          "Warp",
+          "stable"
+        ],
+        "launchdPatterns": [
+          "*warp*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/dev.warp.Warp-Stable/warp.sqlite*",
+          "~/.warp"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/dev.warp.Warp-Stable",
+          "~/Library/Group Containers/2BBY89MBSN.dev.warp",
+          "~/.warp"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/dev.warp.Warp-Stable",
+          "~/Library/Preferences/dev.warp.Warp-Stable.plist",
+          "~/Library/Saved Application State/dev.warp.Warp-Stable.savedState",
+          "~/Library/Logs/warp.log*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [
+          {
+            "target": "~/.zshrc / ~/.bash_profile / ~/.config/fish",
+            "action": "read_only_check",
+            "note": "仅检查是否有 Warp 手动注入的 shell hook 片段，提示用户确认"
+          }
+        ],
+        "protectedPaths": [
+          "用户的 ~/.zshrc 与 ~/.warp/themes（迁移前务必归档）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'dev.warp|Warp.app' || echo 'NO_WARP_PROCESS'",
+          "ls -la ~/Library/Application\\ Support/dev.warp.Warp-Stable ~/.warp 2>/dev/null || echo 'NO_WARP_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Warp (publisher: Denver Technologies, Inc.)"
+        ],
+        "processes": [
+          "Warp.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%LOCALAPPDATA%\\warp\\Warp\\data\\warp.sqlite*"
+        ],
+        "dataPaths": [
+          "%LOCALAPPDATA%\\warp",
+          "%APPDATA%\\warp"
+        ],
+        "cachePaths": [
+          "%LOCALAPPDATA%\\warp\\Warp\\logs"
+        ],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "PowerShell Profile 中的自定义配置"
+        ],
+        "verifyCommands": [
+          "Get-Process *Warp* -ErrorAction SilentlyContinue",
+          "Test-Path \"$env:LOCALAPPDATA\\warp\""
+        ]
+      }
+    },
+    "cc-switch": {
+      "displayName": "CC Switch",
+      "vendor": "ccswitch",
+      "category": "utility",
+      "riskLevel": "medium",
+      "riskTag": "含多模型 API Provider 与 Key 配置库",
+      "summary": "用于切换 Claude / Codex / Gemini API 配置与代理端点的小工具，其本地数据库通常包含用户的 API Endpoint 与 Key 配置，必须先安全备份。",
+      "macos": {
+        "appPaths": [
+          "/Applications/CC Switch.app"
+        ],
+        "bundleIds": [
+          "com.ccswitch.desktop",
+          "com.farion1231.cc-switch"
+        ],
+        "processes": [
+          "CC Switch",
+          "cc-switch"
+        ],
+        "launchdPatterns": [
+          "*cc-switch*",
+          "*ccswitch*"
+        ],
+        "sessionPaths": [
+          "~/.cc-switch",
+          "~/Library/Application Support/com.ccswitch*"
+        ],
+        "dataPaths": [
+          "~/.cc-switch",
+          "~/Library/Application Support/CC Switch"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*ccswitch*",
+          "~/Library/Logs/*cc-switch*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [
+          {
+            "target": "~/.claude/settings.json & ~/.codex/config.toml",
+            "action": "read_only_check",
+            "note": "CC Switch 可能写入过代理 base_url，卸载前建议确认是否要恢复原始配置"
+          }
+        ],
+        "protectedPaths": [
+          "~/.cc-switch 内保存的 API Key 与配置文件（务必备份，切勿在终端打印敏感 Key）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'cc-switch|ccswitch' || echo 'NO_CCSWITCH_PROCESS'",
+          "ls -la ~/.cc-switch 2>/dev/null || echo 'NO_CCSWITCH_DATA'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: CC Switch (publisher: ccswitch)"
+        ],
+        "processes": [
+          "CC Switch.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%USERPROFILE%\\.cc-switch"
+        ],
+        "dataPaths": [
+          "%USERPROFILE%\\.cc-switch",
+          "%APPDATA%\\CC Switch",
+          "%LOCALAPPDATA%\\com.ccswitch*"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [
+          {
+            "target": "%USERPROFILE%\\.claude\\settings.json & .codex\\config.toml",
+            "action": "read_only_check",
+            "note": "检查是否需保留已切换的 Provider 配置"
+          }
+        ],
+        "protectedPaths": [
+          "%USERPROFILE%\\.cc-switch（API 配置库，严禁明文输出）"
+        ],
+        "verifyCommands": [
+          "Get-Process '*CC Switch*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "cockpit-tools": {
+      "displayName": "Cockpit Tools",
+      "vendor": "jlcodes",
+      "category": "utility",
+      "riskLevel": "low",
+      "riskTag": "AI 配额与账号管理工具",
+      "summary": "开源 AI 开发工具配额监控与账号管理桌面工具（jlcodes/Cockpit Tools）。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Cockpit Tools.app"
+        ],
+        "bundleIds": [
+          "com.jlcodes.cockpit-tools"
+        ],
+        "processes": [
+          "Cockpit Tools",
+          "cockpit-tools"
+        ],
+        "launchdPatterns": [
+          "*cockpit*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Cockpit Tools",
+          "~/.cockpit-tools"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Cockpit Tools",
+          "~/Library/Application Support/com.jlcodes.cockpit-tools"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*cockpit*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "~/.antigravity_tools 等用户主动留存的配额配置（仅备份不误删外部账号数据）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'cockpit' || echo 'NO_COCKPIT_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Cockpit Tools (publisher: jlcodes)"
+        ],
+        "processes": [
+          "Cockpit Tools.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\Cockpit Tools"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Cockpit Tools",
+          "%LOCALAPPDATA%\\Cockpit Tools"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process '*Cockpit*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "magpie-ai": {
+      "displayName": "Magpie",
+      "vendor": "yetone",
+      "category": "agent-desktop",
+      "riskLevel": "low",
+      "riskTag": "轻量桌面 AI 工具",
+      "summary": "yetone 出品的 Magpie 桌面 AI 工具，本地状态与偏好设置集中在标准应用目录。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Magpie.app"
+        ],
+        "bundleIds": [
+          "com.yetone.magpie"
+        ],
+        "processes": [
+          "Magpie"
+        ],
+        "launchdPatterns": [
+          "*magpie*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Magpie"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Magpie",
+          "~/Library/Application Support/com.yetone.magpie"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*magpie*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "pgrep -fl -i 'magpie' || echo 'NO_MAGPIE_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Magpie (publisher: yetone)"
+        ],
+        "processes": [
+          "Magpie.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\Magpie"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Magpie",
+          "%LOCALAPPDATA%\\Magpie"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [],
+        "verifyCommands": [
+          "Get-Process *Magpie* -ErrorAction SilentlyContinue"
+        ]
+      }
+    },
+    "token-monitor": {
+      "displayName": "Token Monitor",
+      "vendor": "Javis",
+      "category": "utility",
+      "riskLevel": "low",
+      "riskTag": "Token 用量监控菜单栏/托盘工具",
+      "summary": "用于统计 AI Coding 工具 Token 与花费的轻量监控程序。",
+      "macos": {
+        "appPaths": [
+          "/Applications/Token Monitor.app"
+        ],
+        "bundleIds": [
+          "com.javis.token-monitor"
+        ],
+        "processes": [
+          "Token Monitor"
+        ],
+        "launchdPatterns": [
+          "*token-monitor*",
+          "*tokenmonitor*"
+        ],
+        "sessionPaths": [
+          "~/Library/Application Support/Token Monitor"
+        ],
+        "dataPaths": [
+          "~/Library/Application Support/Token Monitor"
+        ],
+        "cachePaths": [
+          "~/Library/Caches/*token-monitor*"
+        ],
+        "cliSymlinks": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "~/.claude 与 ~/.codex 源会话日志（仅被 Token Monitor 只读统计，严禁联动删除）"
+        ],
+        "verifyCommands": [
+          "pgrep -fl -i 'token monitor|token-monitor' || echo 'NO_TOKENMONITOR_PROCESS'"
+        ]
+      },
+      "windows": {
+        "installHints": [
+          "Win32: Token Monitor (publisher: Javis)"
+        ],
+        "processes": [
+          "Token Monitor.exe"
+        ],
+        "servicePatterns": [],
+        "sessionPaths": [
+          "%APPDATA%\\Token Monitor"
+        ],
+        "dataPaths": [
+          "%APPDATA%\\Token Monitor",
+          "%LOCALAPPDATA%\\Token Monitor"
+        ],
+        "cachePaths": [],
+        "envOverrides": [],
+        "injectedComponents": [],
+        "protectedPaths": [
+          "~/.claude 与 ~/.codex 原始日志文件"
+        ],
+        "verifyCommands": [
+          "Get-Process '*Token Monitor*' -ErrorAction SilentlyContinue"
+        ]
+      }
+    }
+  }
+}

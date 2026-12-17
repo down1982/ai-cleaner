@@ -1,0 +1,17 @@
+{
+  "name": "ai-cleaner",
+  "private": true,
+  "version": "0.5.3",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "release:windows": "node scripts/release-windows.mjs",
+    "client:prepare": "node scripts/client-release.mjs prepare",
+    "client:verify": "node scripts/client-release.mjs verify",
+    "client:verify-online": "node scripts/client-release.mjs verify-online",
+    "test:portable": "node scripts/release-windows.mjs --verify-only --smoke"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

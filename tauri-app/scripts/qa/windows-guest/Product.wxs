@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="@GUID@" Name="AIC QA MSI @RUN@" Language="1033" Version="1.0.0"
+           Manufacturer="AI Cleaner QA" UpgradeCode="@UPGRADE@">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64"/>
+    <Property Id="LAB_TEST_ERROR" Secure="yes">
+      <RegistrySearch Id="FailOnce" Root="HKCU" Key="Software\AICLab\@RUN@" Name="Fail" Type="raw" Win64="yes"/>
+    </Property>
+    <CustomAction Id="GuestOnlyError" Error="AICLab-@RUN@ simulated installer failure."/>
+    <InstallExecuteSequence>
+      <Custom Action="GuestOnlyError" Before="InstallInitialize">REMOVE="ALL" AND LAB_TEST_ERROR</Custom>
+    </InstallExecuteSequence>
+    <MediaTemplate EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="QA_INSTALL" Name="AIC-MSI-@RUN@">
+          <Component Id="LabMarker" Guid="@COMPONENT@" Win64="yes">
+            <File Id="Payload" Name="marker.txt" Source="marker.txt" />
+            <RemoveFolder Id="RemoveEmpty" On="uninstall"/>
+            <RegistryValue Root="HKCU" Key="Software\AICLab\@RUN@" Name="MSI" Type="string" Value="@RUN@" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Uninstall test" Level="1"><ComponentRef Id="LabMarker"/></Feature>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[QA_INSTALL]" After="CostFinalize" Sequence="execute"/>
+  </Product>
+</Wix>

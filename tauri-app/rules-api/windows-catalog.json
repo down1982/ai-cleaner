@@ -1,0 +1,226 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "id": "codex",
+      "npm": [
+        "@openai/codex",
+        "@openai/codex-cli"
+      ],
+      "msix": [
+        "OpenAI.Codex_2p2nqsd0c76g0"
+      ],
+      "win32": [
+        {
+          "name": "Codex",
+          "publisher": "OpenAI",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "npm": [
+        "@anthropic-ai/claude-code"
+      ],
+      "win32": [
+        {
+          "name": "Claude",
+          "publisher": "Anthropic",
+          "version_suffix": true
+        },
+        {
+          "name": "Claude",
+          "publisher": "Anthropic, PBC",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "gemini-cli",
+      "npm": [
+        "@google/gemini-cli"
+      ]
+    },
+    {
+      "id": "openclaw",
+      "npm": [
+        "openclaw"
+      ]
+    },
+    {
+      "id": "cursor",
+      "win32": [
+        {
+          "name": "Cursor",
+          "publisher": "Anysphere",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "windsurf",
+      "win32": [
+        {
+          "name": "Windsurf",
+          "publisher": "Codeium",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "chatgpt",
+      "win32": [
+        {
+          "name": "ChatGPT",
+          "publisher": "OpenAI",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "qoder",
+      "win32": [
+        {
+          "name": "Qoder",
+          "publisher": "Qoder",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "antigravity",
+      "win32": [
+        {
+          "name": "Antigravity",
+          "publisher": "Google",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "trae-cn",
+      "win32": [
+        {
+          "name": "TRAE CN (User)",
+          "publisher": "Beijing Yinli Catapult Technology Co., Ltd.",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "zcode",
+      "win32": [
+        {
+          "name": "ZCode",
+          "publisher": "ZCode",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "workbuddy",
+      "win32": [
+        {
+          "name": "WorkBuddy",
+          "publisher": "Tencent Technology (Shenzhen) Company Limited",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "workbuddy-ai",
+      "win32": [
+        {
+          "name": "WorkBuddy AI",
+          "publisher": "Tencent Technology (Shenzhen) Company Limited",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "doubao",
+      "win32": [
+        {
+          "name": "豆包",
+          "publisher": "Beijing Chuntian Zhiyun Technology Co., Ltd.",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "volit",
+      "win32": [
+        {
+          "name": "Volit AI Assistant",
+          "publisher": "volit"
+        }
+      ]
+    },
+    {
+      "id": "orca",
+      "win32": [
+        {
+          "name": "Orca",
+          "publisher": "stablyai"
+        }
+      ]
+    },
+    {
+      "id": "t3-code",
+      "win32": [
+        {
+          "name": "T3 Code (Beta)",
+          "publisher": "T3 Tools",
+          "version_suffix": true
+        }
+      ]
+    },
+    {
+      "id": "warp",
+      "win32": [
+        {
+          "name": "Warp",
+          "publisher": "Denver Technologies, Inc."
+        }
+      ]
+    },
+    {
+      "id": "cc-switch",
+      "win32": [
+        {
+          "name": "CC Switch",
+          "publisher": "ccswitch"
+        }
+      ]
+    },
+    {
+      "id": "cockpit-tools",
+      "win32": [
+        {
+          "name": "Cockpit Tools",
+          "publisher": "jlcodes"
+        }
+      ]
+    },
+    {
+      "id": "magpie-ai",
+      "win32": [
+        {
+          "name": "Magpie",
+          "publisher": "yetone"
+        }
+      ]
+    },
+    {
+      "id": "token-monitor",
+      "win32": [
+        {
+          "name": "Token Monitor",
+          "publisher": "Javis",
+          "version_suffix": true
+        }
+      ]
+    }
+  ]
+}
