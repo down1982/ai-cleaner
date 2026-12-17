@@ -11,7 +11,7 @@
 ## 二、macOS 生态档案
 
 - **主程序路径**：`/Applications/WorkBuddy.app`
-- **Bundle ID**：`com.tencent.workbuddy`
+- **Bundle ID**：`com.tencent.workbuddy`、`com.tencent.workbuddy.mac`
 - **npm 包**：无
 - **相关进程**：`WorkBuddy`
 - **LaunchAgent / LaunchDaemon 模式**：`*workbuddy*`

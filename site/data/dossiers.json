@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generatedAt": "2026-12-16T11:41:45.257Z",
+  "generatedAt": "2026-12-17T01:41:53.550Z",
   "siteUrl": "https://down1982.github.io/ai-cleaner/",
   "skillUrl": "https://down1982.github.io/ai-cleaner/skill/SKILL.md",
   "v2ManifestUrl": "https://down1982.github.io/ai-cleaner-rules/v2/dossiers/manifest.json",
@@ -1688,14 +1688,16 @@
         }
       ],
       "bundleIds": [
-        "com.tencent.workbuddy"
+        "com.tencent.workbuddy",
+        "com.tencent.workbuddy.mac"
       ],
       "macos": {
         "appPaths": [
           "/Applications/WorkBuddy.app"
         ],
         "bundleIds": [
-          "com.tencent.workbuddy"
+          "com.tencent.workbuddy",
+          "com.tencent.workbuddy.mac"
         ],
         "processes": [
           "WorkBuddy"
@@ -2232,14 +2234,16 @@
         }
       ],
       "bundleIds": [
-        "com.javis.token-monitor"
+        "com.javis.token-monitor",
+        "com.javis.tokenmonitor"
       ],
       "macos": {
         "appPaths": [
           "/Applications/Token Monitor.app"
         ],
         "bundleIds": [
-          "com.javis.token-monitor"
+          "com.javis.token-monitor",
+          "com.javis.tokenmonitor"
         ],
         "processes": [
           "Token Monitor"

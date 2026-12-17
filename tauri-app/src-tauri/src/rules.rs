@@ -641,4 +641,49 @@ mod tests {
         assert_eq!(updates.offline().1, Some(3));
         assert!(updates.offline().0.profiles.iter().any(|p| p.id == "codex"));
     }
+
+    #[test]
+    fn macos_bundle_ids_identify_installed_ai_apps() {
+        let catalog = Catalog::baseline();
+        let cases = [
+            ("com.google.antigravity", "Antigravity", "antigravity"),
+            ("com.anthropic.claudefordesktop", "Claude", "claude"),
+            ("com.openai.codex", "ChatGPT", "codex"),
+            ("com.ccswitch.desktop", "CC Switch", "cc-switch"),
+            ("com.jlcodes.cockpit-tools", "Cockpit Tools", "cockpit-tools"),
+            ("com.tencent.workbuddy.mac", "WorkBuddy", "workbuddy"),
+            ("com.t3tools.t3code", "T3 Code (Nightly)", "t3-code"),
+            ("com.javis.tokenmonitor", "Token Monitor", "token-monitor"),
+        ];
+        for (bundle_id, name, expected_profile) in cases {
+            let entry = AppEntry {
+                id: format!("macapp|{bundle_id}"),
+                name: name.into(),
+                publisher: String::new(),
+                version: "1.0.0".into(),
+                install_date: String::new(),
+                size_kb: 0,
+                install_location: format!("/Applications/{name}.app"),
+                install_type: "macOS 应用 (.app)".into(),
+                uninstall_string: String::new(),
+                icon_source: None,
+                action_token: String::new(),
+                backup_profile: None,
+                ai_profile: None,
+                kind: "app".into(),
+                has_npm: false,
+                can_uninstall: true,
+                install: Install::MacApp {
+                    bundle_id: bundle_id.into(),
+                    app_path: PathBuf::from(format!("/Applications/{name}.app")),
+                },
+                data_profile: None,
+            };
+            assert_eq!(
+                catalog.identify(&entry),
+                Some(expected_profile),
+                "bundle_id {bundle_id} should match {expected_profile}"
+            );
+        }
+    }
 }

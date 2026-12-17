@@ -153,7 +153,8 @@
     {
       "id": "workbuddy",
       "bundleIds": [
-        "com.tencent.workbuddy"
+        "com.tencent.workbuddy",
+        "com.tencent.workbuddy.mac"
       ],
       "win32": [
         {
@@ -213,6 +214,9 @@
     },
     {
       "id": "t3-code",
+      "bundleIds": [
+        "com.t3tools.t3code"
+      ],
       "win32": [
         {
           "name": "T3 Code (Beta)",
@@ -273,7 +277,8 @@
     {
       "id": "token-monitor",
       "bundleIds": [
-        "com.javis.token-monitor"
+        "com.javis.token-monitor",
+        "com.javis.tokenmonitor"
       ],
       "win32": [
         {

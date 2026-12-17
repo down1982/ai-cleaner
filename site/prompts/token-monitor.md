@@ -11,7 +11,7 @@
 ## 二、macOS 生态档案
 
 - **主程序路径**：`/Applications/Token Monitor.app`
-- **Bundle ID**：`com.javis.token-monitor`
+- **Bundle ID**：`com.javis.token-monitor`、`com.javis.tokenmonitor`
 - **npm 包**：无
 - **相关进程**：`Token Monitor`
 - **LaunchAgent / LaunchDaemon 模式**：`*token-monitor*`、`*tokenmonitor*`
