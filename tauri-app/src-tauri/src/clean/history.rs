@@ -864,6 +864,49 @@ mod tests {
     }
 
     #[test]
+    fn backup_verifies_parallel_mixed_compression_archive() {
+        let fixture = Fixture::new();
+        let root = fixture.path.join("profile");
+        let sessions = root.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        for i in 0..12 {
+            let ext = if i % 2 == 0 { "jsonl" } else { "png" };
+            fs::write(
+                sessions.join(format!("item-{i}.{ext}")),
+                format!("payload-{i}-").repeat(2000),
+            )
+            .unwrap();
+        }
+        let plan = Plan::capture(
+            42,
+            "codex-id",
+            "Codex CLI",
+            "codex",
+            &root,
+            fixture.path.join("backups"),
+            &mut [row(&root.join("sessions"), "sessions", true)],
+        )
+        .unwrap();
+        let info = save_only(&plan).unwrap();
+        assert_eq!(info.zip_entries, 12);
+        let mut archive =
+            ZipArchive::new(File::open(plan.dir.join(&info.zip_name)).unwrap()).unwrap();
+        let mut stored = 0;
+        let mut deflated = 0;
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i).unwrap();
+            if entry.name().ends_with(".png") {
+                assert_eq!(entry.compression(), CompressionMethod::Stored);
+                stored += 1;
+            } else if entry.name().ends_with(".jsonl") {
+                assert_eq!(entry.compression(), CompressionMethod::Deflated);
+                deflated += 1;
+            }
+        }
+        assert_eq!((stored, deflated), (6, 6));
+    }
+
+    #[test]
     fn backup_only_verifies_and_recovers_a_copy_without_touching_current_data() {
         let fixture = Fixture::new();
         let (plan, original) = fixture_backup(&fixture.path);

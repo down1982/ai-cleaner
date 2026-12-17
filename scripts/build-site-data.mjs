@@ -325,7 +325,7 @@ function main() {
   const bytes = Buffer.byteLength(dossiersText, 'utf8');
   const v2Manifest = {
     schema: 2,
-    revision: 1,
+    revision: 2,
     generatedAt,
     sha256,
     bytes,

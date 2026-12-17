@@ -44,6 +44,10 @@ impl Control {
         }
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == CANCELLED
+    }
+
     pub fn cancel(&self, id: u64) -> bool {
         id != 0
             && id != CANCELLED
@@ -54,7 +58,11 @@ impl Control {
     }
 }
 
-impl Transfer<'_> {
+impl<'a> Transfer<'a> {
+    pub fn control(&self) -> &'a Control {
+        self.token
+    }
+
     fn check(&self) -> io::Result<()> {
         if self.token.0.load(Ordering::SeqCst) == CANCELLED {
             return Err(io::Error::new(

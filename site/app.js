@@ -1136,6 +1136,17 @@ async function fetchV1CatalogRevision() {
   return { rev, revPayload };
 }
 
+function mergeApps(baseApps, remoteApps) {
+  const byId = new Map();
+  (baseApps || []).forEach((app) => {
+    if (app && app.id) byId.set(app.id, app);
+  });
+  (remoteApps || []).forEach((app) => {
+    if (app && app.id) byId.set(app.id, app);
+  });
+  return Array.from(byId.values());
+}
+
 async function syncLiveRules() {
   const [v2Result, v1Result] = await Promise.allSettled([
     fetchV2Dossiers(),
@@ -1147,10 +1158,10 @@ async function syncLiveRules() {
 
   if (v2Result.status === 'fulfilled') {
     const v2 = v2Result.value;
-    state.apps = v2.apps;
+    state.apps = mergeApps(state.apps, v2.apps);
     if (v2.generatedAt) state.generatedAt = v2.generatedAt;
     state.v2Synced = true;
-    state.v2AppCount = v2.apps.length;
+    state.v2AppCount = state.apps.length;
   }
 
   if (v1Result.status === 'fulfilled') {

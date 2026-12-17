@@ -36,7 +36,63 @@ const READ: u32 = 0x8000_0000;
 const DELETE: u32 = 0x0001_0000;
 const SHARE_READ: u32 = 1;
 const SHARE_ALL: u32 = 7;
-const BUFFER_SIZE: usize = 64 * 1024;
+const BUFFER_SIZE: usize = 256 * 1024;
+const STORED_THRESHOLD_BYTES: u64 = 64 * 1024 * 1024;
+const PARALLEL_VERIFY_MIN_ENTRIES: usize = 8;
+
+fn is_incompressible_ext(entry: &str) -> bool {
+    let Some(ext) = Path::new(entry).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "zip"
+            | "gz"
+            | "tgz"
+            | "bz2"
+            | "xz"
+            | "zst"
+            | "7z"
+            | "rar"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "avif"
+            | "ico"
+            | "mp4"
+            | "mov"
+            | "webm"
+            | "mp3"
+            | "m4a"
+            | "ogg"
+            | "flac"
+            | "pdf"
+            | "woff"
+            | "woff2"
+            | "dmg"
+            | "pkg"
+            | "asar"
+            | "pak"
+            | "wasm"
+            | "gguf"
+            | "bin"
+            | "safetensors"
+            | "onnx"
+    )
+}
+
+fn zip_options_for(entry: &str, bytes: u64) -> SimpleFileOptions {
+    let method = if bytes >= STORED_THRESHOLD_BYTES || is_incompressible_ext(entry) {
+        CompressionMethod::Stored
+    } else {
+        CompressionMethod::Deflated
+    };
+    SimpleFileOptions::default()
+        .compression_method(method)
+        .large_file(true)
+}
 
 #[cfg(windows)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1168,7 +1224,7 @@ fn backup_filtered(
     let outcome = (|| {
         ensure_handle_path(&file, &partial)?;
         let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default()
+        let manifest_options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .large_file(true);
         let mut recorded: BTreeMap<String, ([u8; 32], u64, &Snapshot)> = BTreeMap::new();
@@ -1178,7 +1234,8 @@ fn backup_filtered(
             if recorded.contains_key(&entry) {
                 return Err(invalid("备份文件名重复。"));
             }
-            zip.start_file(&entry, options).map_err(archive_error)?;
+            zip.start_file(&entry, zip_options_for(&entry, source.stamp.bytes))
+                .map_err(archive_error)?;
             let (hash, size) = copy_digest(&mut input, &mut zip, Some(progress))?;
             if size != source.stamp.bytes {
                 return Err(invalid("备份期间源文件长度变化。"));
@@ -1256,7 +1313,7 @@ fn backup_filtered(
         if manifest.len() as u64 > history::MAX_MANIFEST {
             return Err(invalid("文件清单过大，无法安全校验。"));
         }
-        zip.start_file("manifest.json", options)
+        zip.start_file("manifest.json", manifest_options)
             .map_err(archive_error)?;
         zip.write_all(&manifest)?;
         let file = zip.finish().map_err(archive_error)?;
@@ -1290,17 +1347,86 @@ fn backup_filtered(
             history::check_universal(&mut archive)?;
         }
         let mut hashes = BTreeMap::new();
-        for (name, (expected_hash, expected_size, _)) in recorded {
-            let mut entry = archive.by_name(&name).map_err(archive_error)?;
-            if copy_digest(
-                &mut entry.by_ref().take(expected_size.saturating_add(1)),
-                &mut io::sink(),
-                Some(progress),
-            )? != (expected_hash, expected_size)
-            {
-                return Err(invalid(format!("ZIP 条目校验失败：{name}")));
+        if recorded.len() < PARALLEL_VERIFY_MIN_ENTRIES {
+            for (name, (expected_hash, expected_size, _)) in recorded {
+                let mut entry = archive.by_name(&name).map_err(archive_error)?;
+                if copy_digest(
+                    &mut entry.by_ref().take(expected_size.saturating_add(1)),
+                    &mut io::sink(),
+                    Some(progress),
+                )? != (expected_hash, expected_size)
+                {
+                    return Err(invalid(format!("ZIP 条目校验失败：{name}")));
+                }
+                hashes.insert(name, expected_hash);
             }
-            hashes.insert(name, expected_hash);
+        } else {
+            let entries: Vec<(String, [u8; 32], u64)> = recorded
+                .into_iter()
+                .map(|(name, (hash, size, _))| (name, hash, size))
+                .collect();
+            let total = entries
+                .iter()
+                .fold(0u64, |n, e| n.saturating_add(e.2));
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .clamp(2, 4)
+                .min(entries.len());
+            let chunk = entries.len().div_ceil(workers);
+            let control = progress.control();
+            let partial_ref = &partial;
+            let identity_pair = identity.identity_pair();
+            std::thread::scope(|scope| -> io::Result<()> {
+                let handles: Vec<_> = entries
+                    .chunks(chunk)
+                    .map(|part| {
+                        scope.spawn(move || -> io::Result<()> {
+                            let f = open_file(partial_ref, SHARE_READ | 4, false)?;
+                            if stamp(&f)?.identity_pair() != identity_pair {
+                                return Err(invalid("备份临时文件已变化。"));
+                            }
+                            let mut worker_archive = ZipArchive::new(f).map_err(archive_error)?;
+                            for (name, expected_hash, expected_size) in part {
+                                if control.is_cancelled() {
+                                    return Err(io::Error::new(
+                                        io::ErrorKind::Interrupted,
+                                        "操作已取消，原文件未修改。",
+                                    ));
+                                }
+                                let mut entry =
+                                    worker_archive.by_name(name).map_err(archive_error)?;
+                                if copy_digest(
+                                    &mut entry.by_ref().take(expected_size.saturating_add(1)),
+                                    &mut io::sink(),
+                                    None,
+                                )? != (*expected_hash, *expected_size)
+                                {
+                                    return Err(invalid(format!("ZIP 条目校验失败：{name}")));
+                                }
+                            }
+                            Ok(())
+                        })
+                    })
+                    .collect();
+                let mut first: Option<io::Error> = None;
+                for handle in handles {
+                    match handle.join() {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            first.get_or_insert(err);
+                        }
+                        Err(_) => {
+                            first.get_or_insert(invalid("校验线程异常终止。"));
+                        }
+                    }
+                }
+                first.map_or(Ok(()), Err)
+            })?;
+            progress.advance(total)?;
+            for (name, hash, _) in entries {
+                hashes.insert(name, hash);
+            }
         }
         progress.commit()?;
         check_path(dest_dir)?;
@@ -1788,6 +1914,20 @@ fn remove_dir_no_symlinks(root: &Path, retained: &mut Vec<String>) -> (u64, u64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_options_uses_stored_for_compressed_or_large_files() {
+        let stored = |entry: &str, bytes: u64| {
+            format!("{:?}", zip_options_for(entry, bytes)) == format!("{:?}", zip_options_for("x.png", 1))
+        };
+        assert!(stored("files/a/logo.png", 10));
+        assert!(stored("files/a/pack.zip", 10));
+        assert!(stored("files/a/model.GGUF", 10));
+        assert!(stored("files/a/blob.dat", STORED_THRESHOLD_BYTES));
+        assert!(!stored("files/a/log.jsonl", 10));
+        assert!(!stored("files/a/state.sqlite", 10));
+        assert!(!stored("files/a/config.json", 10));
+    }
 
     #[test]
     fn a_same_size_edit_after_verification_is_retained() {

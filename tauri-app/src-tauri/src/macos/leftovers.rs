@@ -120,8 +120,13 @@ impl Collector {
             .map(|t| t.to_string_lossy().into_owned());
         let (size, file_count) = if action_kind == "protected" {
             (0, 0)
+        } else if is_symlink {
+            (0, 1)
+        } else if meta.is_file() {
+            (meta.size(), 1)
         } else {
-            measure_entry(path)
+            // Directories are measured in parallel by `finalize_sizes`.
+            (0, 0)
         };
         let (dir_part, name_part) = split_path(path);
         self.items.push(Leftover {
@@ -146,6 +151,50 @@ impl Collector {
             lineage_source: None,
             lineage_detail: None,
         });
+    }
+
+    fn finalize_sizes(&mut self) {
+        let dirs: Vec<usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.kind == "dir" && item.action_kind.as_deref() != Some("protected"))
+            .map(|(idx, _)| idx)
+            .collect();
+        if dirs.is_empty() {
+            return;
+        }
+        let measured: Vec<(usize, (u64, u64))> = if dirs.len() == 1 {
+            vec![(dirs[0], measure_entry(Path::new(&self.items[dirs[0]].path)))]
+        } else {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .clamp(2, 8)
+                .min(dirs.len());
+            let chunk = dirs.len().div_ceil(workers);
+            let items = &self.items;
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = dirs
+                    .chunks(chunk)
+                    .map(|part| {
+                        scope.spawn(move || {
+                            part.iter()
+                                .map(|&idx| (idx, measure_entry(Path::new(&items[idx].path))))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap_or_default())
+                    .collect()
+            })
+        };
+        for (idx, (size, files)) in measured {
+            self.items[idx].size = size;
+            self.items[idx].file_count = files;
+        }
     }
 
     fn push_in_app(
@@ -1234,6 +1283,7 @@ pub fn scan(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool
         }
     }
 
+    c.finalize_sizes();
     ScanResult {
         plan_id: 0,
         backup_only,
@@ -1579,6 +1629,7 @@ pub fn scan_in_app(
         }
     }
 
+    c.finalize_sizes();
     crate::lineage::OriginIndex::build(installed_profiles).annotate(profile, &mut c.items);
 
     let running = if let Install::MacApp {

@@ -49,3 +49,21 @@ plist = "1"
 opt-level = "s"
 lto = true
 strip = true
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.zip]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package."sha2@0.11.3"]
+opt-level = 3
+
+[profile.release.package."miniz_oxide@0.8.9"]
+opt-level = 3
+
+[profile.release.package."miniz_oxide@0.9.1"]
+opt-level = 3
