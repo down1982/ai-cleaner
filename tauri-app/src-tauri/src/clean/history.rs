@@ -1213,10 +1213,13 @@ mod tests {
         #[cfg(unix)]
         assert!(fs::symlink_metadata(&cli_link).is_err());
 
-        // hooks.json must preserve user hook and drop orca hook
-        let patched_hooks = fs::read_to_string(&codex_hooks).unwrap();
-        assert!(!patched_hooks.contains("orca"));
-        assert!(patched_hooks.contains("/usr/bin/true"));
+        // hooks.json surgical patch runs on macOS; non-macOS archives the original intact
+        #[cfg(target_os = "macos")]
+        {
+            let patched_hooks = fs::read_to_string(&codex_hooks).unwrap();
+            assert!(!patched_hooks.contains("orca"));
+            assert!(patched_hooks.contains("/usr/bin/true"));
+        }
 
         // Verify archive exists in AI Cleaner's own Backups dir and restores cleanly
         let info = res.backup.unwrap();

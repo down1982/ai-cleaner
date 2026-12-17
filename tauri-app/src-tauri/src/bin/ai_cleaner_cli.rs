@@ -164,96 +164,97 @@ fn cmd_uninstall_and_clean(query: &str, confirm: bool) -> Result<(), String> {
     if !confirm {
         return Err("真实卸载并清理必须显式传入 --confirm 参数。".into());
     }
-    let catalog = rules::Catalog::baseline();
-    let inventory = registry::list_installed(&catalog);
-    let app = find_app(&inventory.apps, query)?.clone();
-    if !app.can_uninstall {
-        return Err(format!("{} 不可卸载。", app.name));
-    }
-
-    println!("1. 正在停止并卸载应用本体: {} ({})", app.name, app.install_location);
-    #[cfg(target_os = "macos")]
-    {
-        ai_cleaner_lib::macos::process::uninstall_mac_app(&app)?;
-    }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = query;
         return Err("uninstall-and-clean CLI 当前仅支持 macOS 应用。".into());
     }
-
-    let post_inventory = registry::list_installed(&catalog);
-    if post_inventory.apps.iter().any(|entry| entry.id == app.id) {
-        return Err("卸载后仍检测到应用本体存在，已停止后续清理。".into());
-    }
-    println!("   已确认应用本体及进程/launchd 全部移除。");
-
-    let cfg = config::checked()?;
-    println!("2. 正在扫描全部残留与注入组件，归档目标: {}", cfg.backup_dir);
-    let (scan_res, maybe_preview) =
-        workflow::scan(&post_inventory, Some(&app), &app.id, 100)?;
-    if let Some(notice) = &scan_res.notice {
-        println!("   提示: {notice}");
-    }
-    let _preview = maybe_preview.ok_or("未能生成多目录归档与清理计划。")?;
-
-    let backup_dir = PathBuf::from(&cfg.backup_dir);
-    let mut items = scan_res.items;
-    let profile = app
-        .data_profile
-        .as_deref()
-        .or(app.ai_profile.as_deref())
-        .unwrap_or("app");
-    let plan = clean::Plan::capture_multi(
-        101,
-        &app.id,
-        &app.name,
-        profile,
-        backup_dir,
-        &mut items,
-    )
-    .map_err(|e| format!("构建归档清理计划失败：{e}"))?;
-    let selected = plan.all_group_ids();
-
-    println!("3. 正在归档至 AI Cleaner 自有目录、逐文件校验 SHA-256 并执行清理…");
-    let control = transfer::Control::default();
-    let mut progress = control.begin(101, |p| {
-        if p.done == p.total && p.total > 0 {
-            println!("   阶段 [{}] 完成 ({}/{})", p.phase, p.done, p.total);
+    #[cfg(target_os = "macos")]
+    {
+        let catalog = rules::Catalog::baseline();
+        let inventory = registry::list_installed(&catalog);
+        let app = find_app(&inventory.apps, query)?.clone();
+        if !app.can_uninstall {
+            return Err(format!("{} 不可卸载。", app.name));
         }
-    });
-    let result = clean::run_checked(&plan, &selected, &mut progress, || {
-        let fresh = registry::list_installed(&catalog);
-        if fresh.apps.iter().any(|entry| entry.id == app.id) {
-            return Err("复核时发现应用被重新安装，已中止清理。".into());
+
+        println!("1. 正在停止并卸载应用本体: {} ({})", app.name, app.install_location);
+        ai_cleaner_lib::macos::process::uninstall_mac_app(&app)?;
+
+        let post_inventory = registry::list_installed(&catalog);
+        if post_inventory.apps.iter().any(|entry| entry.id == app.id) {
+            return Err("卸载后仍检测到应用本体存在，已停止后续清理。".into());
+        }
+        println!("   已确认应用本体及进程/launchd 全部移除。");
+
+        let cfg = config::checked()?;
+        println!("2. 正在扫描全部残留与注入组件，归档目标: {}", cfg.backup_dir);
+        let (scan_res, maybe_preview) =
+            workflow::scan(&post_inventory, Some(&app), &app.id, 100)?;
+        if let Some(notice) = &scan_res.notice {
+            println!("   提示: {notice}");
+        }
+        let _preview = maybe_preview.ok_or("未能生成多目录归档与清理计划。")?;
+
+        let backup_dir = PathBuf::from(&cfg.backup_dir);
+        let mut items = scan_res.items;
+        let profile = app
+            .data_profile
+            .as_deref()
+            .or(app.ai_profile.as_deref())
+            .unwrap_or("app");
+        let plan = clean::Plan::capture_multi(
+            101,
+            &app.id,
+            &app.name,
+            profile,
+            backup_dir,
+            &mut items,
+        )
+        .map_err(|e| format!("构建归档清理计划失败：{e}"))?;
+        let selected = plan.all_group_ids();
+
+        println!("3. 正在归档至 AI Cleaner 自有目录、逐文件校验 SHA-256 并执行清理…");
+        let control = transfer::Control::default();
+        let mut progress = control.begin(101, |p| {
+            if p.done == p.total && p.total > 0 {
+                println!("   阶段 [{}] 完成 ({}/{})", p.phase, p.done, p.total);
+            }
+        });
+        let result = clean::run_checked(&plan, &selected, &mut progress, || {
+            let fresh = registry::list_installed(&catalog);
+            if fresh.apps.iter().any(|entry| entry.id == app.id) {
+                return Err("复核时发现应用被重新安装，已中止清理。".into());
+            }
+            Ok(())
+        });
+        if !result.ok {
+            let msg = result
+                .failure
+                .as_ref()
+                .map(|f| format!("{}: {}", f.message, f.detail))
+                .unwrap_or_else(|| "未知错误".into());
+            return Err(format!("清理未完成：{msg}"));
+        }
+
+        println!("\n=== 卸载与归档清理报告 ===");
+        if let Some(b) = &result.backup {
+            println!("归档 ZIP (AI Cleaner 自有目录): {}", b.zip_path);
+            println!("归档条目数: {} 个, ZIP 大小: {} bytes", b.zip_entries, b.zip_size);
+        }
+        println!(
+            "已处理项目: {} 项 | 已清理文件: {} 个 | 已移除软链: {} 个 | 释放空间: {} bytes",
+            result.cleaned_items, result.cleaned_files, result.links_removed, result.freed_bytes
+        );
+        println!("受保护/只读保留项数量: {}", result.read_only_count);
+        if !result.retained_files.is_empty() {
+            println!("未删除保留文件 ({}):", result.retained_files.len());
+            for f in &result.retained_files {
+                println!("  - {f} (若为系统目录软链可执行: sudo rm -f '{f}')");
+            }
         }
         Ok(())
-    });
-    if !result.ok {
-        let msg = result
-            .failure
-            .as_ref()
-            .map(|f| format!("{}: {}", f.message, f.detail))
-            .unwrap_or_else(|| "未知错误".into());
-        return Err(format!("清理未完成：{msg}"));
     }
-
-    println!("\n=== 卸载与归档清理报告 ===");
-    if let Some(b) = &result.backup {
-        println!("归档 ZIP (AI Cleaner 自有目录): {}", b.zip_path);
-        println!("归档条目数: {} 个, ZIP 大小: {} bytes", b.zip_entries, b.zip_size);
-    }
-    println!(
-        "已处理项目: {} 项 | 已清理文件: {} 个 | 已移除软链: {} 个 | 释放空间: {} bytes",
-        result.cleaned_items, result.cleaned_files, result.links_removed, result.freed_bytes
-    );
-    println!("受保护/只读保留项数量: {}", result.read_only_count);
-    if !result.retained_files.is_empty() {
-        println!("未删除保留文件 ({}):", result.retained_files.len());
-        for f in &result.retained_files {
-            println!("  - {f} (若为系统目录软链可执行: sudo rm -f '{f}')");
-        }
-    }
-    Ok(())
 }
 
 fn cmd_scan_leftovers(profile: &str) -> Result<(), String> {
