@@ -175,7 +175,7 @@ fn registry_apps() -> (Vec<AppEntry>, bool) {
             } else {
                 (hive.scope, string_val(&key, "UninstallString"))
             };
-            if !removal_permitted(&key) || (!is_msi && exe_command(&expand(&command)).is_err()) {
+            if !removal_permitted(&key) || (!is_msi && win_uninstall::exe_command(&expand(&command)).is_err()) {
                 command.clear();
             }
             out.push(AppEntry {
@@ -458,7 +458,7 @@ pub fn confirm_win32_removal(app: &AppEntry) -> bool {
     complete && !remaining.iter().any(|entry| entry.id == app.id)
 }
 
-fn exe_command(command: &str) -> Result<(std::path::PathBuf, &str), String> {
+pub(super) fn exe_command(command: &str) -> Result<(std::path::PathBuf, &str), String> {
     use std::path::{Component, Path, Prefix};
     let invalid = "无法确认本机卸载程序，请从 Windows 设置卸载。";
     if command.contains(['\0', '\n', '\r']) {
@@ -564,7 +564,7 @@ pub fn uninstall_win32(app: &AppEntry) -> Result<i32, String> {
         })
 }
 
-pub(crate) fn expand(value: &str) -> String {
+pub fn expand(value: &str) -> String {
     let mut result = String::new();
     for (i, part) in value.trim().split('%').enumerate() {
         if i % 2 == 0 {

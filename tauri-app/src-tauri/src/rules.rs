@@ -459,6 +459,8 @@ fn publish_cache(dir: &Path, raw: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[cfg(windows)]
+    use crate::system;
+    #[cfg(windows)]
     use std::net::{TcpListener, TcpStream};
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;

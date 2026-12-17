@@ -1,8 +1,10 @@
 use ai_cleaner_lib::{
     clean, config, leftovers,
-    model::{AppEntry, Install},
+    model::AppEntry,
     registry, rules, transfer, workflow,
 };
+#[cfg(target_os = "macos")]
+use ai_cleaner_lib::model::Install;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -114,6 +116,8 @@ fn cmd_export_sessions(query: &str, out_path: &Path, stop_first: bool) -> Result
     let catalog = rules::Catalog::baseline();
     let inventory = registry::list_installed(&catalog);
     let app = find_app(&inventory.apps, query)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = stop_first;
     #[cfg(target_os = "macos")]
     if stop_first {
         if let Install::MacApp {

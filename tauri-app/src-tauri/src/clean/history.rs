@@ -1152,6 +1152,7 @@ mod tests {
         )
         .unwrap();
         fs::write(&target_bin, b"binary-must-stay-if-not-app").unwrap();
+        #[cfg(unix)]
         let cli_link = bin_dir.join("orca");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&target_bin, &cli_link).unwrap();

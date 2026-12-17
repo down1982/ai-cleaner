@@ -2,7 +2,9 @@ use crate::config::Config;
 use crate::model::{AppEntry, Leftover, ScanResult};
 #[cfg(windows)]
 use crate::util::env_dir;
-use crate::util::{home_dir, split_path};
+#[cfg(not(windows))]
+use crate::util::home_dir;
+use crate::util::split_path;
 use std::collections::BTreeSet;
 use std::fs;
 #[cfg(windows)]
