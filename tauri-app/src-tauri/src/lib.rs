@@ -17,6 +17,7 @@ mod npm;
 pub mod platform;
 pub mod registry;
 pub mod rules;
+pub mod sqlite_sessions;
 pub mod system;
 #[cfg(test)]
 mod tests;

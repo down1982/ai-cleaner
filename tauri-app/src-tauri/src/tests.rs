@@ -88,6 +88,8 @@ pub(crate) fn row(path: &Path, id: &str, selectable: bool) -> Leftover {
         title: None,
         subtitle: None,
         extra_paths: Vec::new(),
+        sqlite_adapter: None,
+        sqlite_row_id: None,
     }
 }
 

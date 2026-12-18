@@ -37,6 +37,7 @@ function itemDisposition(item) {
   if (result.backupOnly) return '备份';
   if (!selected.has(item.id)) return '保留';
   if (item.actionKind==='unlink_symlink') return '解绑链接';
+  if (item.actionKind==='sqlite_delete') return '备份后删会话';
   if (result.inApp && skipBackupForCaches && (item.category==='cache' || item.category==='runtime')) {
     return '直接清理';
   }
@@ -172,6 +173,8 @@ function refreshSelection() {
   let note='';
   if (focused?.lineageDetail) {
     note='<b>'+display(focused.lineageSource || '来源')+'</b>：'+display(focused.lineageDetail);
+  } else if (focused?.actionKind==='sqlite_delete') {
+    note='来自应用数据库，清理前会先完整备份，可随时恢复。 · <span class="select">'+display(focused.path)+'</span>';
   } else if (focused && r.inApp) {
     note='<span class="select">'+display(focused.path)+'</span>';
   } else if (r.backupOnly) {

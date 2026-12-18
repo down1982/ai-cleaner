@@ -153,6 +153,8 @@ impl Collector {
             title: None,
             subtitle: None,
             extra_paths: Vec::new(),
+            sqlite_adapter: None,
+            sqlite_row_id: None,
         });
     }
 
@@ -164,6 +166,7 @@ impl Collector {
             .filter(|(_, item)| {
                 (item.kind == "dir" || !item.extra_paths.is_empty())
                     && item.action_kind.as_deref() != Some("protected")
+                    && item.action_kind.as_deref() != Some("sqlite_delete")
                     && item.kind != "link"
             })
             .map(|(idx, _)| idx)
@@ -1619,6 +1622,46 @@ fn push_antigravity_conversations(c: &mut Collector, root: &Path) {
     }
 }
 
+fn push_sqlite_sessions(
+    c: &mut Collector,
+    db_path: &Path,
+    adapter: &'static str,
+    archive_bucket: &str,
+) -> usize {
+    if !db_path.is_file() {
+        return 0;
+    }
+    let sessions = crate::sqlite_sessions::list_sessions(db_path, adapter);
+    let count = sessions.len();
+    for s in sessions {
+        let patch_key = format!("{adapter}:{}", s.row_id);
+        let len_before = c.items.len();
+        c.push_item(
+            db_path,
+            s.owner,
+            "ai",
+            true,
+            true,
+            "sqlite_delete",
+            "session",
+            archive_bucket,
+            Some(&patch_key),
+        );
+        if c.items.len() > len_before {
+            if let Some(last) = c.items.last_mut() {
+                last.default_selected = false;
+                last.size = s.approx_bytes;
+                last.file_count = 1;
+                last.title = Some(s.title);
+                last.subtitle = Some(s.subtitle);
+                last.sqlite_adapter = Some(adapter.into());
+                last.sqlite_row_id = Some(s.row_id);
+            }
+        }
+    }
+    count
+}
+
 fn push_launch_agents_for(c: &mut Collector, bundle_id: Option<&str>, tokens: &[&str]) {
     let dir = home_dir().join("Library").join("LaunchAgents");
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -1719,8 +1762,14 @@ pub fn scan_in_app(
             push_electron_caches(&mut c, Some(&app_support.join("Hermes")), bundle_id.as_deref(), &compact, &app.name);
             push_subdirs_in_app(&mut c, &root.join("skills"), "Hermes 技能", "skill", "skills/hermes", false, true);
             push_subdirs_in_app(&mut c, &root.join("plugins"), "Hermes 插件", "skill", "plugins/hermes", false, true);
+            let hermes_db = root.join("state.db");
+            let hermes_rows = push_sqlite_sessions(&mut c, &hermes_db, "hermes", "sessions/hermes");
+            if hermes_rows == 0 {
+                c.push_in_app(&hermes_db, "Hermes 状态库", "session", "sessions/hermes", false, true);
+            } else {
+                c.push_in_app(&hermes_db, "Hermes 完整状态库（整库）", "config", "config/hermes", false, true);
+            }
             for (rel, owner) in [
-                ("state.db", "Hermes 状态库"),
                 ("kanban.db", "Hermes 看板库"),
                 ("SOUL.md", "Agent 记忆配置"),
             ] {
@@ -1733,7 +1782,13 @@ pub fn scan_in_app(
         Some("openbot") => {
             let support = app_support.join("OpenBot");
             push_subdirs_in_app(&mut c, &support.join("provider-runtimes"), "OpenBot 私有运行时", "runtime", "runtimes/openbot", false, true);
-            c.push_in_app(&support.join("openbot.db"), "OpenBot 数据库", "session", "sessions/openbot", false, true);
+            let ob_db = support.join("openbot.db");
+            let ob_rows = push_sqlite_sessions(&mut c, &ob_db, "openbot", "sessions/openbot");
+            if ob_rows == 0 {
+                c.push_in_app(&ob_db, "OpenBot 数据库", "session", "sessions/openbot", false, true);
+            } else {
+                c.push_in_app(&ob_db, "OpenBot 完整数据库（整库）", "config", "config/openbot", false, true);
+            }
             c.push_in_app(&home.join(".openbot"), "OpenBot 用户数据", "session", "sessions/openbot", false, true);
             push_electron_caches(&mut c, Some(&support), bundle_id.as_deref(), &compact, &app.name);
             push_launch_agents_for(&mut c, bundle_id.as_deref(), &["openbot"]);
@@ -1762,8 +1817,14 @@ pub fn scan_in_app(
                 c.push_in_app(&root.join(rel), owner, "runtime", "runtimes/openmausbot", false, true);
             }
             push_subdirs_in_app(&mut c, &root.join("bots"), "Bot 实例与记忆", "session", "sessions/openmausbot", false, true);
+            let maus_db = root.join("messages.db");
+            let maus_rows = push_sqlite_sessions(&mut c, &maus_db, "openmausbot", "sessions/openmausbot");
+            if maus_rows == 0 {
+                c.push_in_app(&maus_db, "消息数据库", "session", "sessions/openmausbot", false, true);
+            } else {
+                c.push_in_app(&maus_db, "OpenMausBot 完整消息库（整库）", "config", "config/openmausbot", false, true);
+            }
             for (rel, owner) in [
-                ("messages.db", "消息数据库"),
                 ("memory-journal", "记忆日志"),
                 ("attachments", "会话附件"),
                 ("task-workspaces", "任务工作区"),
@@ -1775,7 +1836,13 @@ pub fn scan_in_app(
         Some("t3-code") => {
             let root = home.join(".t3");
             push_subdirs_in_app(&mut c, &root.join("tools"), "T3 Code 私有工具链", "runtime", "runtimes/t3", false, true);
-            c.push_in_app(&root.join("userdata"), "T3 用户数据", "session", "sessions/t3", false, true);
+            let t3_db = root.join("userdata").join("statev2.sqlite");
+            let t3_rows = push_sqlite_sessions(&mut c, &t3_db, "t3_v2", "sessions/t3");
+            if t3_rows == 0 {
+                c.push_in_app(&root.join("userdata"), "T3 用户数据", "session", "sessions/t3", false, true);
+            } else {
+                c.push_in_app(&t3_db, "T3 完整会话库（整库）", "config", "config/t3", false, true);
+            }
             c.push_in_app(&root.join("projects"), "T3 项目记录", "session", "sessions/t3", false, true);
             c.push_in_app(&root.join("caches"), "T3 缓存", "cache", "caches/t3", true, true);
             push_electron_caches(&mut c, Some(&app_support.join(&app.name)), bundle_id.as_deref(), &compact, &app.name);

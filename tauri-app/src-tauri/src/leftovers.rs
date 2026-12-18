@@ -162,6 +162,8 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             title: None,
             subtitle: None,
             extra_paths: Vec::new(),
+            sqlite_adapter: None,
+            sqlite_row_id: None,
         });
     };
     let profile = if backup_only {

@@ -146,6 +146,10 @@ pub struct Leftover {
     pub subtitle: Option<String>,
     #[serde(skip)]
     pub extra_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sqlite_adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sqlite_row_id: Option<String>,
 }
 
 #[derive(Serialize, Clone)]

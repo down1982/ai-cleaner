@@ -142,6 +142,7 @@ impl Stamp {
     }
 }
 
+#[derive(Clone)]
 struct Snapshot {
     path: PathBuf,
     entry: String,
@@ -165,6 +166,11 @@ pub(crate) enum GroupAction {
         patch_id: String,
         backup_entry: String,
         owner: String,
+    },
+    SqliteDelete {
+        path: PathBuf,
+        adapter: String,
+        row_id: String,
     },
 }
 
@@ -597,6 +603,7 @@ impl Plan {
     ) -> io::Result<Self> {
         let mut groups = Vec::new();
         let mut used_entries = BTreeSet::new();
+        let mut db_snapshots: BTreeMap<PathBuf, Vec<Snapshot>> = BTreeMap::new();
         for item in items.iter_mut().filter(|item| item.selectable) {
             let path = PathBuf::from(&item.path);
             let bucket = item
@@ -637,6 +644,59 @@ impl Plan {
                             category,
                         },
                         files: Vec::new(),
+                        internal_symlinks: Vec::new(),
+                        ephemeral_specials: Vec::new(),
+                        cleanup_dirs: Vec::new(),
+                        cleanup_container: None,
+                    });
+                }
+                "sqlite_delete" => {
+                    let adapter = item
+                        .sqlite_adapter
+                        .clone()
+                        .ok_or_else(|| invalid("缺少数据库适配器标识。"))?;
+                    let row_id = item
+                        .sqlite_row_id
+                        .clone()
+                        .ok_or_else(|| invalid("缺少会话行标识。"))?;
+                    let files = if let Some(cached) = db_snapshots.get(&path) {
+                        cached.clone()
+                    } else {
+                        let mut collected = snapshot_multi_target(
+                            &path,
+                            bucket,
+                            &item.owner,
+                            &category,
+                            &mut used_entries,
+                        )?
+                        .files;
+                        for suffix in ["-wal", "-shm"] {
+                            let sidecar =
+                                PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
+                            if fs::symlink_metadata(&sidecar).is_ok() {
+                                if let Ok(more) = snapshot_multi_target(
+                                    &sidecar,
+                                    bucket,
+                                    &item.owner,
+                                    &category,
+                                    &mut used_entries,
+                                ) {
+                                    collected.extend(more.files);
+                                }
+                            }
+                        }
+                        db_snapshots.insert(path.clone(), collected.clone());
+                        collected
+                    };
+                    item.backup = true;
+                    groups.push(Group {
+                        id: item.id.clone(),
+                        action: GroupAction::SqliteDelete {
+                            path,
+                            adapter,
+                            row_id,
+                        },
+                        files,
                         internal_symlinks: Vec::new(),
                         ephemeral_specials: Vec::new(),
                         cleanup_dirs: Vec::new(),
@@ -1222,9 +1282,24 @@ fn backup_filtered(
         .iter()
         .filter(|g| filter.is_none_or(|f| f.contains(&g.id)))
         .collect();
-    let bytes = selected_groups
+    let mut seen_db_files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut selected_files: Vec<&Snapshot> = Vec::new();
+    for group in &selected_groups {
+        let is_sqlite = matches!(group.action, GroupAction::SqliteDelete { .. });
+        for source in &group.files {
+            if is_sqlite {
+                if let Some(prev) = seen_db_files.get(&source.entry) {
+                    if *prev == source.original_path {
+                        continue;
+                    }
+                }
+                seen_db_files.insert(source.entry.clone(), source.original_path.clone());
+            }
+            selected_files.push(source);
+        }
+    }
+    let bytes = selected_files
         .iter()
-        .flat_map(|g| &g.files)
         .try_fold(0u64, |n, item| {
             n.checked_add(item.stamp.bytes)
                 .ok_or_else(|| invalid("文件总大小超出范围。"))
@@ -1248,7 +1323,7 @@ fn backup_filtered(
             .compression_method(CompressionMethod::Deflated)
             .large_file(true);
         let mut recorded: BTreeMap<String, ([u8; 32], u64, &Snapshot)> = BTreeMap::new();
-        for source in selected_groups.iter().flat_map(|group| &group.files) {
+        for source in selected_files {
             let mut input = open_snapshot(source, false, allow_internal_tree)?;
             let entry = source.entry.clone();
             if recorded.contains_key(&entry) {
@@ -1665,6 +1740,7 @@ pub fn run_checked(
     let _ = progress.phase("clean", number);
     let allow_internal_tree = plan.schema == 2;
     let mut containers_to_prune = BTreeSet::new();
+    let mut sqlite_batches: BTreeMap<(PathBuf, String), Vec<String>> = BTreeMap::new();
 
     for group in plan
         .groups
@@ -1771,7 +1847,35 @@ pub fn run_checked(
                 }
                 let _ = progress.advance(1);
             }
+            GroupAction::SqliteDelete {
+                path,
+                adapter,
+                row_id,
+                ..
+            } => {
+                sqlite_batches
+                    .entry((path.clone(), adapter.clone()))
+                    .or_default()
+                    .push(row_id.clone());
+            }
         }
+    }
+
+    for ((db_path, adapter), row_ids) in sqlite_batches {
+        let count = row_ids.len();
+        match crate::sqlite_sessions::delete_sessions(&db_path, &adapter, &row_ids) {
+            Ok(reclaimed) => {
+                result.cleaned_items += count;
+                result.cleaned_files += count as u64;
+                result.freed_bytes += reclaimed;
+            }
+            Err(_) => {
+                result
+                    .retained_files
+                    .push(db_path.to_string_lossy().into_owned());
+            }
+        }
+        let _ = progress.advance(count as u64);
     }
 
     for container in containers_to_prune {
