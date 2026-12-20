@@ -1,4 +1,6 @@
+pub mod audit;
 pub mod clean;
+pub mod export_md;
 #[cfg(windows)]
 mod cli;
 mod client;
@@ -373,6 +375,39 @@ fn clean_in_app(
 }
 
 #[tauri::command(async)]
+fn export_in_app_markdown(
+    plan_id: u64,
+    item_ids: Vec<String>,
+    destination_id: Option<u64>,
+    state: State<'_, Arc<Backend>>,
+) -> Result<export_md::MarkdownExportReport, String> {
+    let mut session = state.begin()?;
+    let _writer = state.writer()?;
+    let preview = session
+        .in_app_preview
+        .as_ref()
+        .ok_or("预览已失效，请重新扫描。")?;
+    preview.validate(plan_id)?;
+    let chosen = preview.select_items(&item_ids)?;
+    let sessions: Vec<_> = chosen
+        .into_iter()
+        .filter(|i| i.category.as_deref() == Some("session"))
+        .collect();
+    if sessions.is_empty() {
+        return Err("所选项目中不包含可导出的会话。".into());
+    }
+    let app_name = preview.app_name.clone();
+    let default_parent = preview.backup_dir.clone();
+    let target = session.folders.target(destination_id)?;
+    let dest_parent = target
+        .as_ref()
+        .map_or(default_parent.as_path(), |d| d.path.as_path());
+    let report = export_md::export_sessions_markdown(&sessions, &app_name, dest_parent)?;
+    session.restored = Some(PathBuf::from(&report.output_dir));
+    Ok(report)
+}
+
+#[tauri::command(async)]
 fn discard_preview(plan_id: u64, state: State<'_, Arc<Backend>>) -> Result<(), String> {
     let mut session = state.begin()?;
     if session
@@ -523,6 +558,38 @@ fn choose_backup_folder(
 }
 
 #[tauri::command(async)]
+fn audit_ecosystem(state: State<'_, Arc<Backend>>) -> Result<audit::AuditReport, String> {
+    let _session = state.begin()?;
+    let inventory = state.inventory();
+    Ok(audit::run_audit(&inventory))
+}
+
+#[tauri::command(async)]
+fn scan_global_safe_caches(state: State<'_, Arc<Backend>>) -> Result<ScanResult, String> {
+    let mut session = state.begin()?;
+    let inventory = state.inventory();
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    let (result, preview) = audit::scan_global_safe_caches(&inventory, id)?;
+    session.preview = None;
+    session.in_app_preview = preview;
+    Ok(result)
+}
+
+#[tauri::command(async)]
+fn scan_orphan_profile(
+    profile: String,
+    state: State<'_, Arc<Backend>>,
+) -> Result<ScanResult, String> {
+    let mut session = state.begin()?;
+    let inventory = state.inventory();
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    let (result, preview) = audit::scan_orphan_profile(&inventory, &profile, id)?;
+    session.in_app_preview = None;
+    session.preview = preview;
+    Ok(result)
+}
+
+#[tauri::command(async)]
 fn list_backups(
     source_id: Option<u64>,
     state: State<'_, Arc<Backend>>,
@@ -573,6 +640,62 @@ fn inspect_backup(
         session.restored = Some(dir.into());
     }
     Ok(checked)
+}
+
+#[tauri::command(async)]
+fn list_backup_entries(
+    name: String,
+    token: String,
+    source_id: Option<u64>,
+    filter: Option<String>,
+    state: State<'_, Arc<Backend>>,
+) -> Result<clean::history::ArchiveContents, String> {
+    let session = state.begin()?;
+    let source = session.folders.source(source_id)?;
+    clean::history::list_entries(&source.path, &name, &token, filter.as_deref())
+        .map_err(|e| format!("无法读取备份清单。{e}"))
+}
+
+#[tauri::command(async)]
+fn restore_backup(
+    name: String,
+    token: String,
+    source_id: Option<u64>,
+    destination_id: Option<u64>,
+    filter: Option<String>,
+    in_place: bool,
+    state: State<'_, Arc<Backend>>,
+) -> Result<clean::history::RestoreReport, String> {
+    let mut session = state.begin()?;
+    let _writer = state.writer()?;
+    let source = session.folders.source(source_id)?;
+    let target = if in_place {
+        None
+    } else {
+        session.folders.target(destination_id)?
+    };
+    let destination = if in_place {
+        None
+    } else {
+        Some(
+            target
+                .as_ref()
+                .map_or(source.path.as_path(), |d| d.path.as_path()),
+        )
+    };
+    let report = clean::history::restore_record(
+        &source.path,
+        &name,
+        &token,
+        destination,
+        filter.as_deref(),
+        in_place,
+    )
+    .map_err(|e| format!("未能恢复备份。{e}"))?;
+    if let Some(dir) = report.target_dir.as_ref() {
+        session.restored = Some(dir.into());
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -782,12 +905,18 @@ pub fn run() {
             scan_leftovers,
             scan_in_app,
             clean_in_app,
+            audit_ecosystem,
+            scan_global_safe_caches,
+            scan_orphan_profile,
+            export_in_app_markdown,
             discard_preview,
             run_uninstall,
             clean_items,
             choose_backup_folder,
             list_backups,
             inspect_backup,
+            list_backup_entries,
+            restore_backup,
             get_config,
             config_warning,
             save_config,

@@ -21,6 +21,25 @@ pub struct InAppPreview {
 }
 
 impl InAppPreview {
+    pub(crate) fn new(
+        id: u64,
+        app_id: String,
+        app_name: String,
+        profile: String,
+        backup_dir: PathBuf,
+        items: Vec<Leftover>,
+    ) -> Self {
+        Self {
+            id,
+            app_id,
+            app_name,
+            profile,
+            backup_dir,
+            items,
+            created: Instant::now(),
+        }
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -250,6 +269,21 @@ pub fn backup(app: &AppEntry, id: u64) -> Result<(ScanResult, Preview), String> 
         item.default_selected = false;
     }
     Ok((result, preview))
+}
+
+#[cfg(target_os = "macos")]
+pub fn scan_orphan(
+    app: &AppEntry,
+    profile: &str,
+    id: u64,
+) -> Result<(ScanResult, Option<Preview>), String> {
+    let cfg = config::checked()?;
+    let mut result = leftovers::scan(app, &cfg, true);
+    if !result.items.iter().any(|i| i.selectable) {
+        return Ok((result, None));
+    }
+    let preview = capture(app, id, profile, &mut result, Purpose::Cleanup)?;
+    Ok((result, Some(preview)))
 }
 
 pub fn can_clean(inventory: &registry::Inventory, app_id: &str, profile: &str) -> bool {

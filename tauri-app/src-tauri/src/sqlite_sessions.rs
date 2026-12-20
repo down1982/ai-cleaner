@@ -286,6 +286,54 @@ pub fn list_sessions(db: &Path, adapter: &'static str) -> Vec<SqliteSession> {
         .collect()
 }
 
+/// Read-only extraction of `(role, text)` message pairs for readable Markdown export.
+pub fn extract_messages(db: &Path, adapter: &str, row_id: &str) -> Vec<(String, String)> {
+    let Ok(quoted) = sql_quote(row_id) else {
+        return Vec::new();
+    };
+    let sql = match adapter {
+        "t3_v2" => format!(
+            "SELECT coalesce(json_extract(payload_json, '$.role'), 'message'), \
+             replace(replace(coalesce(json_extract(payload_json, '$.text'), json_extract(payload_json, '$.content'), payload_json, ''), char(10), '\\n'), char(13), '') \
+             FROM orchestration_v2_projection_messages \
+             WHERE thread_id = {quoted} ORDER BY rowid ASC LIMIT 400;"
+        ),
+        "openbot" => format!(
+            "SELECT coalesce(json_extract(message_json, '$.role'), 'message'), \
+             replace(replace(coalesce(json_extract(message_json, '$.text'), json_extract(message_json, '$.content'), message_json, ''), char(10), '\\n'), char(13), '') \
+             FROM projection_thread_messages \
+             WHERE thread_id = {quoted} ORDER BY rowid ASC LIMIT 400;"
+        ),
+        "openmausbot" => format!(
+            "SELECT coalesce(role, 'message'), \
+             replace(replace(coalesce(nullif(text, ''), json, ''), char(10), '\\n'), char(13), '') \
+             FROM messages \
+             WHERE thread_id = {quoted} ORDER BY at ASC, rowid ASC LIMIT 400;"
+        ),
+        "hermes" => format!(
+            "SELECT coalesce(role, 'message'), \
+             replace(replace(coalesce(content, ''), char(10), '\\n'), char(13), '') \
+             FROM messages \
+             WHERE session_id = {quoted} ORDER BY id ASC LIMIT 400;"
+        ),
+        _ => return Vec::new(),
+    };
+    let Some(raw) = query_ro(db, &sql) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter_map(|line| {
+            let (role, body) = line.split_once(SEP)?;
+            let text = body.replace("\\n", "\n").trim().to_string();
+            if text.is_empty() {
+                None
+            } else {
+                Some((role.trim().to_string(), text))
+            }
+        })
+        .collect()
+}
+
 fn delete_spec(adapter: &str) -> Option<(&'static [(&'static str, &'static str)], Option<&'static str>)> {
     match adapter {
         "t3_v2" => Some((

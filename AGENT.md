@@ -48,7 +48,9 @@ irm "https://down1982.github.io/ai-cleaner/skill/SKILL.md" -OutFile "$HOME\.agen
 
 ```bash
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" helper-status
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" audit [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan orca
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-in-app codex
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" export-sessions orca --out ~/Downloads/orca-sessions.zip --stop-first
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean orca --confirm
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups

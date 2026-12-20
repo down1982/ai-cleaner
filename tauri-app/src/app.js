@@ -4,6 +4,7 @@ const search=$('#search');
 const rows=$('#list-rows');
 const scrollList=$('#scroll-list');
 const natural=new Intl.Collator('zh-CN',{sensitivity:'base',numeric:true});
+const IS_MAC=/Mac|iPhone|iPad/i.test(navigator.platform||navigator.userAgent||'');
 const iconQueue=new Set();
 let loadingIcons=false;
 let reloadTimer=0;
@@ -43,6 +44,7 @@ function renderStatus() {
   warning.textContent=warnings.join(' ');
   $('#btn-refresh').disabled=loading;
   $('#btn-refresh').classList.toggle('loading',loading);
+  if ($('#btn-audit')) $('#btn-audit').disabled=loading;
   $('#btn-settings').disabled=$('#st-rules').disabled=!ui.config;
   $('#clear').hidden=!search.value;
   $('.search .hint').hidden=Boolean(search.value);
@@ -299,21 +301,32 @@ $('#btn-backup').onclick=()=>showPreview(selectedApp(),true);
 $('#btn-scan').onclick=()=>showPreview(selectedApp(),false);
 $('#btn-refresh').onclick=reload;
 $('#btn-history').onclick=()=>showHistory();
+if ($('#btn-audit')) $('#btn-audit').onclick=()=>showAudit();
 $('#st-rules').onclick=$('#btn-settings').onclick=settings;
 $('#btn-help').onclick=$('#st-version').onclick=help;
 
+if (IS_MAC) {
+  const hint=$('.search .hint');
+  if (hint) hint.textContent='⌘F';
+  $('#btn-refresh').title='刷新软件列表 (⌘R)';
+}
+
 document.addEventListener('keydown',event=>{
-  const {key,ctrlKey}=event;
-  if (key==='F5' || key==='F1' || ctrlKey && ['f','p','r','s','o','u'].includes(key.toLowerCase())) event.preventDefault();
+  const {key,ctrlKey,metaKey}=event;
+  const mod=IS_MAC?(metaKey||ctrlKey):ctrlKey;
+  if (key==='F5' || key==='F1' || mod && ['f','p','r','s','o','u'].includes(key.toLowerCase())) event.preventDefault();
   if (ui.busy || popup.open || event.isComposing) return;
   if (key==='F1') {help();return;}
   if (ui.view!=='list') {
     if (key==='Escape') returnToList();
-    if (key==='F5'&&ui.view==='preview') rescanPreview();
+    if ((key==='F5'||(mod&&key.toLowerCase()==='r'))&&ui.view==='preview') rescanPreview();
+    if (mod&&key.toLowerCase()==='f'&&ui.view==='preview'&&$('#preview-search')) {
+      $('#preview-search').focus();$('#preview-search').select();
+    }
     return;
   }
-  if (ctrlKey&&key.toLowerCase()==='f') {search.focus();search.select();}
-  if (key==='F5'||ctrlKey&&key.toLowerCase()==='r') reload();
+  if (mod&&key.toLowerCase()==='f') {search.focus();search.select();}
+  if (key==='F5'||mod&&key.toLowerCase()==='r') reload();
   if (key==='Escape'&&search.value) clearSearch();
 },true);
 document.addEventListener('contextmenu',event=>{

@@ -39,9 +39,29 @@ pub struct Record {
     pub created: String,
     pub size: u64,
     pub files: usize,
+    pub schema: u32,
     pub groups: Vec<String>,
     pub expanded_bytes: u64,
     pub problem: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntry {
+    pub entry: String,
+    pub original_path: Option<String>,
+    pub group: Option<String>,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveContents {
+    pub schema: u32,
+    pub total: usize,
+    pub matched: usize,
+    pub matched_bytes: u64,
+    pub entries: Vec<ArchiveEntry>,
 }
 
 #[derive(Serialize)]
@@ -149,6 +169,7 @@ fn describe(dir: &Path, name: String) -> Record {
         created: String::new(),
         size: 0,
         files: 0,
+        schema: 1,
         groups: Vec::new(),
         expanded_bytes: 0,
         problem: None,
@@ -199,6 +220,7 @@ fn describe(dir: &Path, name: String) -> Record {
         record.app = manifest.app;
         record.created = manifest.created;
         record.files = manifest.files.len();
+        record.schema = manifest.schema.unwrap_or(1);
         Ok(())
     })();
     if let Err(error) = result {
@@ -832,6 +854,67 @@ pub fn restore_standalone_zip(
     })
 }
 
+pub fn list_entries(
+    dir: &Path,
+    name: &str,
+    token: &str,
+    filter_substr: Option<&str>,
+) -> io::Result<ArchiveContents> {
+    validate_destination(dir)?;
+    let (file, actual, _) = open_record(dir, name)?;
+    if token.is_empty() || actual != token {
+        return Err(invalid("备份文件已变化，请刷新备份记录。"));
+    }
+    let mut archive = ZipArchive::new(file).map_err(archive_error)?;
+    let manifest = read_manifest(&mut archive)?;
+    let schema = manifest.schema.unwrap_or(1);
+    let filter_lower = filter_substr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let mut matched = 0usize;
+    let mut matched_bytes = 0u64;
+    let mut entries = Vec::new();
+    const MAX_PREVIEW_ENTRIES: usize = 300;
+    for item in &manifest.files {
+        if entry_matches_filter(item, filter_lower.as_deref()) {
+            matched += 1;
+            matched_bytes = matched_bytes.saturating_add(item.size);
+            if entries.len() < MAX_PREVIEW_ENTRIES {
+                entries.push(ArchiveEntry {
+                    entry: item.entry.clone(),
+                    original_path: item.original_path.clone(),
+                    group: item.group.clone(),
+                    size: item.size,
+                });
+            }
+        }
+    }
+    Ok(ArchiveContents {
+        schema,
+        total: manifest.files.len(),
+        matched,
+        matched_bytes,
+        entries,
+    })
+}
+
+pub fn restore_record(
+    dir: &Path,
+    name: &str,
+    token: &str,
+    dest_dir: Option<&Path>,
+    filter_substr: Option<&str>,
+    in_place: bool,
+) -> io::Result<RestoreReport> {
+    validate_destination(dir)?;
+    let (_file, actual, _) = open_record(dir, name)?;
+    if token.is_empty() || actual != token {
+        return Err(invalid("备份文件已变化，请刷新备份记录。"));
+    }
+    restore_standalone_zip(&dir.join(name), dest_dir, filter_substr, in_place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1381,5 +1464,43 @@ mod tests {
         let out_dir = fixture.path.join("out");
         assert!(restore_standalone_zip(&zip_path, Some(&out_dir), None, false).is_err());
         assert!(!out_dir.exists());
+    }
+
+    #[test]
+    fn list_entries_and_restore_record_enforce_token() {
+        let fixture = Fixture::new();
+        let (raw_zip, db_path, hooks_path) = build_sample_v2_archive(&fixture);
+        let backup_dir = fixture.path.join("named-backups");
+        fs::create_dir_all(&backup_dir).unwrap();
+        let valid_name = "Orca-20261220-220000.123-42-1.zip";
+        fs::copy(&raw_zip, backup_dir.join(valid_name)).unwrap();
+
+        let listed = list(&backup_dir).unwrap();
+        assert_eq!(listed.records.len(), 1);
+        let rec = &listed.records[0];
+        assert_eq!(rec.schema, 2);
+
+        let all = list_entries(&backup_dir, &rec.name, &rec.token, None).unwrap();
+        assert_eq!(all.schema, 2);
+        assert_eq!(all.total, 2);
+        assert_eq!(all.matched, 2);
+
+        let filtered = list_entries(&backup_dir, &rec.name, &rec.token, Some("hooks.json")).unwrap();
+        assert_eq!(filtered.matched, 1);
+        assert!(filtered.entries[0].entry.contains("hooks.json"));
+
+        // Wrong token rejected
+        assert!(list_entries(&backup_dir, &rec.name, "wrong-token", None).is_err());
+        assert!(restore_record(&backup_dir, &rec.name, "wrong-token", None, None, true).is_err());
+
+        // Valid token restores filtered entry in-place with pre-restore backup
+        fs::write(&hooks_path, br#"{"hooks":{"changed":true}}"#).unwrap();
+        let report =
+            restore_record(&backup_dir, &rec.name, &rec.token, None, Some("hooks.json"), true)
+                .unwrap();
+        assert_eq!(report.restored_files, 1);
+        assert_eq!(report.backups_created.len(), 1);
+        assert_eq!(fs::read(&hooks_path).unwrap(), br#"{"hooks":{"orca":true}}"#);
+        assert!(db_path.is_file());
     }
 }

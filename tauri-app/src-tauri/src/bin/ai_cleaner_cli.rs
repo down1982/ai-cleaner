@@ -1,5 +1,5 @@
 use ai_cleaner_lib::{
-    clean, config, leftovers,
+    audit, clean, config, leftovers,
     model::AppEntry,
     registry, rules, transfer, workflow,
 };
@@ -16,6 +16,7 @@ fn usage() {
          \tai-cleaner-cli helper-status\n\
          \tai-cleaner-cli install-helper\n\
          \tai-cleaner-cli uninstall-helper\n\
+         \tai-cleaner-cli audit [--json]\n\
          \tai-cleaner-cli scan <app-query>\n\
          \tai-cleaner-cli scan-in-app <app-query>\n\
          \tai-cleaner-cli scan-leftovers <profile>\n\
@@ -64,6 +65,55 @@ fn find_app<'a>(apps: &'a [AppEntry], query: &str) -> Result<&'a AppEntry, Strin
                 .join(", ")
         )),
     }
+}
+
+fn cmd_audit(as_json: bool) -> Result<(), String> {
+    let catalog = rules::Catalog::baseline();
+    let inventory = registry::list_installed(&catalog);
+    let report = audit::run_audit(&inventory);
+    if as_json {
+        let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        println!("{text}");
+        return Ok(());
+    }
+    println!(
+        "全机 AI 生态体检（{} 款已安装 AI 应用 · 耗时 {} ms）",
+        report.scanned_apps, report.duration_ms
+    );
+    println!(
+        "  可释放安全缓存: {} 项 ({} B)\n  历史会话占用:   {} 项 ({} B)\n  拷贝/软链/残留: {} 项\n  孤儿应用残留:   {} 款 ({} B)",
+        report.total_cache_items,
+        report.total_cache_bytes,
+        report.total_session_items,
+        report.total_session_bytes,
+        report.total_lineage_items,
+        report.orphan_count,
+        report.total_orphan_bytes
+    );
+    if !report.apps.is_empty() {
+        println!("\n已安装 AI 应用分布:");
+        for row in &report.apps {
+            println!(
+                "  {:<22} 缓存 {:>10} B ({:>2}) | 会话 {:>10} B ({:>3}) | 微签 {:>2}",
+                row.name,
+                row.cache_bytes,
+                row.cache_items,
+                row.session_bytes,
+                row.session_items,
+                row.lineage_items
+            );
+        }
+    }
+    if !report.orphans.is_empty() {
+        println!("\n已卸载孤儿残留:");
+        for o in &report.orphans {
+            println!(
+                "  {:<16} ({}) {:>3} 项 {:>10} B",
+                o.name, o.profile, o.item_count, o.total_bytes
+            );
+        }
+    }
+    Ok(())
 }
 
 fn cmd_scan(query: &str) -> Result<(), String> {
@@ -546,6 +596,10 @@ fn run() -> Result<(), String> {
             }
             let confirm = args[2..].iter().any(|a| a == "--confirm");
             cmd_uninstall_and_clean(&args[1], confirm)
+        }
+        "audit" => {
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            cmd_audit(as_json)
         }
         "list-backups" if args.len() == 1 => cmd_list_backups(),
         "verify" if args.len() == 2 => cmd_verify(Path::new(&args[1])),

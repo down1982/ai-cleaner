@@ -103,8 +103,8 @@ function help() {
   showDialog('使用帮助与关于',
     '<div class="brand"><img src="icon.png" width="36" height="36" alt=""><div><h3>AI Cleaner</h3><div id="product-description">卸载 AI 工具</div>'+
     '<span class="note">版本 '+esc(ui.version)+'</span></div></div>'+
-    '<h4>备份与恢复</h4><p>选中支持备份的应用，点“备份会话…” → “只备份”。在“备份记录”中校验 ZIP 或恢复到新目录。原文件不变。</p>'+
-    '<h4>卸载</h4><p>Ctrl+F 搜索，↑ ↓ 选择，F5 刷新。卸载程序可能删除数据，请先备份。独立 CLI 仅供查看。</p>'+
+    '<h4>备份与恢复</h4><p>在“备份记录”中可校验 SHA-256、按文件名筛选条目、恢复到新目录，或对 schema 2 归档执行带 .pre-restore 防护的原位恢复。应用内清理支持将选中会话导出为可读 Markdown。</p>'+
+    '<h4>AI 体检与快捷操作</h4><p>点击“AI 体检”并行盘点全机缓存、会话与已卸载孤儿残留。'+(typeof IS_MAC!=='undefined'&&IS_MAC?'⌘F 搜索，↑ ↓ 选择，⌘R 刷新。':'Ctrl+F 搜索，↑ ↓ 选择，F5 刷新。')+'</p>'+
     '<h4>数据与隐私</h4><p>ZIP 未加密，只含预览列出的本地文件。软件清单和会话不上传。规则自动更新可在设置中关闭，软件更新需手动检查。</p>'+
     '<details><summary>查看可分享的诊断摘要</summary><textarea id="diag" rows="6" spellcheck="false" aria-label="诊断摘要" readonly>'+
     esc(diagnostics())+'</textarea><div class="edit-row"><span class="note" id="copy-status">仅含版本、计数和状态。请手动说明复现步骤。</span>'+
