@@ -452,7 +452,7 @@ async function openOrphanPreview(profile, name) {
     showError('无法扫描孤儿残留',error);
   }
 }
-async function showAudit() {
+async function showAudit(initialTab='apps') {
   if (ui.busy || ui.loading || ui.view!=='list') return;
   let report;
   try {
@@ -462,65 +462,211 @@ async function showAudit() {
     showError('AI 生态体检未完成',error);
     return;
   }
-  const kpis='<div class="audit-kpis">'+
-    '<div class="audit-kpi accent"><span class="audit-kpi-val">'+bytes(report.totalCacheBytes)+'</span><span class="audit-kpi-lbl">可释放安全缓存（'+count(report.totalCacheItems)+' 项）</span></div>'+
-    '<div class="audit-kpi"><span class="audit-kpi-val">'+bytes(report.totalSessionBytes)+'</span><span class="audit-kpi-lbl">历史会话占用（'+count(report.totalSessionItems)+' 项）</span></div>'+
-    '<div class="audit-kpi '+(report.orphanCount?'warn':'')+'"><span class="audit-kpi-val">'+count(report.orphanCount)+' 款</span><span class="audit-kpi-lbl">已卸载孤儿残留（'+bytes(report.totalOrphanBytes)+'）</span></div>'+
-    '<div class="audit-kpi"><span class="audit-kpi-val">'+count(report.totalLineageItems)+' 项</span><span class="audit-kpi-lbl">拷贝 / 软链 / 残留微签</span></div>'+
-    '</div>';
-  const appRows=report.apps.length
-    ? report.apps.map(row=>
-        '<tr><td><b>'+display(row.name)+'</b><span class="note"> · '+display(row.installType)+'</span></td>'+
-        '<td class="num">'+bytes(row.cacheBytes)+'</td>'+
-        '<td class="num">'+bytes(row.sessionBytes)+'</td>'+
-        '<td class="num">'+(row.lineageItems?count(row.lineageItems)+' 项':'—')+'</td>'+
-        '<td class="center"><button type="button" class="audit-act" data-audit-app="'+esc(row.appId)+'">清理…</button></td></tr>'
-      ).join('')
-    : '<tr><td colspan="5" class="note">暂未检测到已安装的 AI 应用。</td></tr>';
-  const orphanSection=report.orphans.length
-    ? '<h4>已卸载应用的孤儿残留</h4><div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:70px">残留项</th><th class="num" style="width:92px">大小</th><th style="width:84px"></th></tr></thead><tbody>'+
-      report.orphans.map(o=>
-        '<tr><td><b>'+display(o.name)+'</b><div class="item-sub clip" title="'+display((o.samplePaths||[]).join('\n'))+'">'+display((o.samplePaths||[])[0]||'')+'</div></td>'+
-        '<td class="num">'+count(o.itemCount)+'</td><td class="num">'+bytes(o.totalBytes)+'</td>'+
-        '<td class="center"><button type="button" class="audit-act" data-audit-orphan="'+esc(o.profile)+'" data-audit-name="'+esc(o.name)+'">扫描…</button></td></tr>'
-      ).join('')+'</tbody></table></div>'
-    : '<p class="note">未发现已知已卸载 AI 应用的孤儿残留目录。</p>';
+
+  let activeTab=initialTab;
+  let modelsData=null;
+  let sharedData=null;
+  const selectedModels=new Set();
+
+  function renderAppsTab() {
+    const kpis='<div class="audit-kpis">'+
+      '<div class="audit-kpi accent"><span class="audit-kpi-val">'+bytes(report.totalCacheBytes)+'</span><span class="audit-kpi-lbl">可释放安全缓存（'+count(report.totalCacheItems)+' 项）</span></div>'+
+      '<div class="audit-kpi"><span class="audit-kpi-val">'+bytes(report.totalSessionBytes)+'</span><span class="audit-kpi-lbl">历史会话占用（'+count(report.totalSessionItems)+' 项）</span></div>'+
+      '<div class="audit-kpi '+(report.orphanCount?'warn':'')+'"><span class="audit-kpi-val">'+count(report.orphanCount)+' 款</span><span class="audit-kpi-lbl">已卸载孤儿残留（'+bytes(report.totalOrphanBytes)+'）</span></div>'+
+      '<div class="audit-kpi"><span class="audit-kpi-val">'+count(report.totalLineageItems)+' 项</span><span class="audit-kpi-lbl">拷贝 / 软链 / 残留微签</span></div>'+
+      '</div>';
+    const appRows=report.apps.length
+      ? report.apps.map(row=>
+          '<tr><td><b>'+display(row.name)+'</b><span class="note"> · '+display(row.installType)+'</span></td>'+
+          '<td class="num">'+bytes(row.cacheBytes)+'</td>'+
+          '<td class="num">'+bytes(row.sessionBytes)+'</td>'+
+          '<td class="num">'+(row.lineageItems?count(row.lineageItems)+' 项':'—')+'</td>'+
+          '<td class="center"><button type="button" class="audit-act" data-audit-app="'+esc(row.appId)+'">清理…</button></td></tr>'
+        ).join('')
+      : '<tr><td colspan="5" class="note">暂未检测到已安装的 AI 应用。</td></tr>';
+    const orphanSection=report.orphans.length
+      ? '<h4>已卸载应用的孤儿残留</h4><div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:70px">残留项</th><th class="num" style="width:92px">大小</th><th style="width:84px"></th></tr></thead><tbody>'+
+        report.orphans.map(o=>
+          '<tr><td><b>'+display(o.name)+'</b><div class="item-sub clip" title="'+display((o.samplePaths||[]).join('\n'))+'">'+display((o.samplePaths||[])[0]||'')+'</div></td>'+
+          '<td class="num">'+count(o.itemCount)+'</td><td class="num">'+bytes(o.totalBytes)+'</td>'+
+          '<td class="center"><button type="button" class="audit-act" data-audit-orphan="'+esc(o.profile)+'" data-audit-name="'+esc(o.name)+'">扫描…</button></td></tr>'
+        ).join('')+'</tbody></table></div>'
+      : '<p class="note">未发现已知已卸载 AI 应用的孤儿残留目录。</p>';
+    return kpis+
+      '<p class="note">共并行扫描 '+count(report.scannedApps)+' 款已安装 AI 应用（耗时 '+report.durationMs+' ms），仅只读体检，尚未修改任何文件。</p>'+
+      '<h4>已安装 AI 应用占用分布</h4>'+
+      '<div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:92px">安全缓存</th><th class="num" style="width:92px">历史会话</th><th class="num" style="width:76px">微签</th><th style="width:76px"></th></tr></thead><tbody>'+appRows+'</tbody></table></div>'+
+      orphanSection;
+  }
+
+  function renderModelsTab() {
+    if (!modelsData) return '<p class="note">正在扫描 Ollama、LM Studio、HuggingFace、Jan、AnythingLLM 与 ModelScope 本地权重…</p>';
+    const m=modelsData;
+    const rows=m.models.length
+      ? m.models.map(item=>
+          '<tr><td class="center"><input type="checkbox" data-model-path="'+esc(item.path)+'" '+(selectedModels.has(item.path)?'checked ':'')+'></td>'+
+          '<td><b>'+display(item.name)+'</b>'+(item.quantization?' <span class="lineage-pill copied">'+display(item.quantization)+'</span>':'')+
+          '<div class="item-sub clip" title="'+display(item.path)+'">'+display(item.provider)+' · '+display(item.detail)+'</div></td>'+
+          '<td class="num">'+bytes(item.sizeBytes)+'</td>'+
+          '<td class="num">'+(item.modifiedTs?shortDate(item.modifiedTs*1000):'—')+'</td></tr>'
+        ).join('')
+      : '<tr><td colspan="4" class="note">未在本机常见目录发现本地大模型权重文件（Ollama / LM Studio / HuggingFace / Jan / ModelScope）。</td></tr>';
+    return '<div class="audit-kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">'+
+      '<div class="audit-kpi accent"><span class="audit-kpi-val">'+bytes(m.totalBytes)+'</span><span class="audit-kpi-lbl">本机模型权重总占用（'+count(m.totalModels)+' 个）</span></div>'+
+      '<div class="audit-kpi"><span class="audit-kpi-val">'+count(Object.keys(m.providers||{}).length)+' 个来源</span><span class="audit-kpi-lbl">耗时 '+m.durationMs+' ms · 模型释放跳过 ZIP 直接删除，Ollama 共享层自动保护</span></div>'+
+      '</div>'+
+      '<div class="table-wrap audit-table" style="max-height:245px"><table><thead><tr><th style="width:36px"></th><th>模型名称 / 来源</th><th class="num" style="width:92px">体积</th><th class="num" style="width:86px">修改日期</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      (m.models.length?'<div class="edit-row" style="margin-top:10px"><span class="note" id="models-sel-note">勾选不再使用的模型权重直接释放磁盘空间（可从原仓库重新拉取）。</span><button type="button" class="danger" id="btn-del-models" disabled>释放所选模型</button></div>':'');
+  }
+
+  function renderSharedTab() {
+    if (!sharedData) return '<p class="note">正在体检 ~/.agents、~/.claude、~/.codex、~/.gemini、~/.cursor 共享层…</p>';
+    const s=sharedData;
+    const kpis='<div class="audit-kpis">'+
+      '<div class="audit-kpi"><span class="audit-kpi-val">'+count(s.totalSkills)+'</span><span class="audit-kpi-lbl">已扫描技能（'+count(s.scannedRoots)+' 个目录）</span></div>'+
+      '<div class="audit-kpi '+(s.danglingLinks.length?'warn':'')+'"><span class="audit-kpi-val">'+count(s.danglingLinks.length)+'</span><span class="audit-kpi-lbl">失效断链</span></div>'+
+      '<div class="audit-kpi '+(s.duplicateSkills.length?'accent':'')+'"><span class="audit-kpi-val">'+count(s.duplicateSkills.length)+'</span><span class="audit-kpi-lbl">可无损去重副本（'+bytes(s.reclaimableBytes)+'）</span></div>'+
+      '<div class="audit-kpi '+(s.deadConfigRefs.length?'warn':'')+'"><span class="audit-kpi-val">'+count(s.deadConfigRefs.length)+'</span><span class="audit-kpi-lbl">Hook / MCP 失效路径</span></div>'+
+      '</div>';
+    const dupBlock=s.duplicateSkills.length
+      ? '<h4>字节级完全一致的重复技能副本（可无损转为软链）</h4><div class="table-wrap audit-table"><table><thead><tr><th>技能 / 副本路径</th><th>保留源</th><th class="num" style="width:76px">可省</th><th style="width:92px"></th></tr></thead><tbody>'+
+        s.duplicateSkills.map(d=>
+          '<tr><td><b>'+display(d.skillName)+'</b><div class="item-sub clip" title="'+display(d.duplicatePath)+'">'+display(d.duplicateAgent)+' · '+display(d.duplicatePath)+'</div></td>'+
+          '<td><span class="note">'+display(d.canonicalAgent)+'</span></td>'+
+          '<td class="num">'+bytes(d.reclaimableBytes)+'</td>'+
+          '<td class="center"><button type="button" class="audit-act" data-dedup-dup="'+esc(d.duplicatePath)+'" data-dedup-canon="'+esc(d.canonicalPath)+'">去重为软链</button></td></tr>'
+        ).join('')+'</tbody></table></div>'
+      : '';
+    const linkBlock=s.danglingLinks.length
+      ? '<div class="edit-row" style="margin-top:10px"><h4>失效软链（目标已不存在）</h4><button type="button" id="btn-clean-links" class="audit-act">清理全部 '+count(s.danglingLinks.length)+' 条断链</button></div>'+
+        '<div class="table-wrap audit-table"><table><tbody>'+
+        s.danglingLinks.map(l=>'<tr><td><b>'+display(l.name)+'</b> <span class="note">('+display(l.agent)+')</span><div class="item-sub clip">'+display(l.path)+' → '+display(l.target)+'</div></td></tr>').join('')+
+        '</tbody></table></div>'
+      : '';
+    const deadBlock=s.deadConfigRefs.length
+      ? '<h4>Hook / MCP 配置中的失效绝对路径（只读提示）</h4><div class="table-wrap audit-table"><table><thead><tr><th>配置文件 / 字段</th><th>缺失路径</th></tr></thead><tbody>'+
+        s.deadConfigRefs.map(r=>'<tr><td><b>'+display(r.configAgent)+'</b><div class="item-sub clip">'+display(r.keyHint)+'</div></td><td><div class="item-sub clip select" title="'+display(r.missingPath)+'">'+display(r.missingPath)+'</div></td></tr>').join('')+
+        '</tbody></table></div>'
+      : '';
+    const allClean=!s.duplicateSkills.length && !s.danglingLinks.length && !s.deadConfigRefs.length
+      ? '<p class="ok" style="margin-top:10px">共享层很干净：未发现失效断链、重复技能副本或失效 Hook/MCP 路径。</p>' : '';
+    return kpis+dupBlock+linkBlock+deadBlock+allClean;
+  }
+
+  function paintAuditBody() {
+    const body=$('#audit-tab-body');
+    if (!body) return;
+    for (const btn of $$('[data-audit-tab]')) {
+      btn.setAttribute('aria-pressed',String(btn.dataset.auditTab===activeTab));
+    }
+    $('#form-error').hidden=true;
+    if (activeTab==='apps') {
+      body.innerHTML=renderAppsTab();
+      for (const btn of $$('[data-audit-app]',body)) {
+        btn.onclick=()=>{
+          const appId=btn.dataset.auditApp;
+          const app=ui.apps.find(a=>a.id===appId);
+          popup.close();
+          if (app) { ui.selected=app.id; renderList(); showPreview(app,false); }
+        };
+      }
+      for (const btn of $$('[data-audit-orphan]',body)) {
+        btn.onclick=()=>{
+          const profile=btn.dataset.auditOrphan;
+          const name=btn.dataset.auditName || profile;
+          popup.close();
+          openOrphanPreview(profile,name);
+        };
+      }
+    } else if (activeTab==='models') {
+      body.innerHTML=renderModelsTab();
+      const syncModelBtn=()=>{
+        const btn=$('#btn-del-models',body);
+        if (!btn) return;
+        const chosen=(modelsData?.models||[]).filter(m=>selectedModels.has(m.path));
+        const total=chosen.reduce((s,m)=>s+m.sizeBytes,0);
+        btn.disabled=!chosen.length;
+        btn.textContent=chosen.length?'直接释放 '+chosen.length+' 个模型 ('+bytes(total)+')':'释放所选模型';
+      };
+      for (const cb of $$('input[data-model-path]',body)) {
+        cb.onchange=()=>{
+          if (cb.checked) selectedModels.add(cb.dataset.modelPath);
+          else selectedModels.delete(cb.dataset.modelPath);
+          syncModelBtn();
+        };
+      }
+      syncModelBtn();
+      const delBtn=$('#btn-del-models',body);
+      if (delBtn) delBtn.onclick=async()=>{
+        const paths=[...selectedModels];
+        if (!paths.length) return;
+        try {
+          const res=await work('正在释放本地模型权重…','直接移除所选模型文件（保留 Ollama 共享基础层）。',()=>
+            invoke('delete_local_models',{paths}));
+          selectedModels.clear();
+          modelsData=await invoke('scan_local_models');
+          paintAuditBody();
+          if (res.failed?.length) inlineError('部分项未删除：'+res.failed.join('；'));
+        } catch (error) { inlineError(error); }
+      };
+    } else if (activeTab==='shared') {
+      body.innerHTML=renderSharedTab();
+      const cleanLinks=$('#btn-clean-links',body);
+      if (cleanLinks) cleanLinks.onclick=async()=>{
+        try {
+          const paths=(sharedData?.danglingLinks||[]).map(l=>l.path);
+          await work('正在清理失效软链…','仅解除指向不存在目标的断链。',()=>invoke('clean_dangling_symlinks',{paths}));
+          sharedData=await invoke('scan_shared_layer');
+          paintAuditBody();
+        } catch (error) { inlineError(error); }
+      };
+      for (const btn of $$('[data-dedup-dup]',body)) {
+        btn.onclick=async()=>{
+          try {
+            await work('正在无损去重技能副本…','再次校验字节级 SHA-256 一致后替换为软链。',()=>
+              invoke('deduplicate_skill_copy',{duplicatePath:btn.dataset.dedupDup,canonicalPath:btn.dataset.dedupCanon}));
+            sharedData=await invoke('scan_shared_layer');
+            paintAuditBody();
+          } catch (error) { inlineError(error); }
+        };
+      }
+    }
+  }
+
+  async function switchAuditTab(tab) {
+    activeTab=tab;
+    paintAuditBody();
+    if (tab==='models' && !modelsData) {
+      try { modelsData=await invoke('scan_local_models'); }
+      catch (error) { inlineError(error); return; }
+      if (activeTab==='models') paintAuditBody();
+    } else if (tab==='shared' && !sharedData) {
+      try { sharedData=await invoke('scan_shared_layer'); }
+      catch (error) { inlineError(error); return; }
+      if (activeTab==='shared') paintAuditBody();
+    }
+  }
 
   showDialog('全机 AI 生态体检',
-    kpis+
-    '<p class="note">共并行扫描 '+count(report.scannedApps)+' 款已安装 AI 应用（耗时 '+report.durationMs+' ms），仅只读体检，尚未修改任何文件。</p>'+
-    '<h4>已安装 AI 应用占用分布</h4>'+
-    '<div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:92px">安全缓存</th><th class="num" style="width:92px">历史会话</th><th class="num" style="width:76px">微签</th><th style="width:76px"></th></tr></thead><tbody>'+appRows+'</tbody></table></div>'+
-    orphanSection+settingMessage(),
+    '<div class="preview-filters audit-tabs" role="tablist" aria-label="体检维度">'+
+    '<button type="button" data-audit-tab="apps" aria-pressed="true">应用与孤儿 ('+count(report.scannedApps)+')</button>'+
+    '<button type="button" data-audit-tab="models" aria-pressed="false">本地大模型权重</button>'+
+    '<button type="button" data-audit-tab="shared" aria-pressed="false">Skills / MCP / Hooks</button>'+
+    '</div>'+
+    '<div id="audit-tab-body"></div>'+settingMessage(),
     '<button id="audit-refresh">'+icon('refresh',15)+'重新体检</button><span class="spacer"></span>'+
     (report.totalCacheItems?'<button id="audit-sweep" class="primary">预览全部安全缓存…</button>':'')+
     '<button id="audit-close" data-close>关闭</button>',
     report.totalCacheItems?'#audit-sweep':'#audit-close','history');
 
-  $('#audit-refresh').onclick=()=>{ popup.close(); showAudit(); };
+  for (const btn of $$('[data-audit-tab]')) {
+    btn.onclick=()=>switchAuditTab(btn.dataset.auditTab);
+  }
+  $('#audit-refresh').onclick=()=>{ const t=activeTab; popup.close(); showAudit(t); };
   if ($('#audit-sweep')) {
     $('#audit-sweep').onclick=()=>{ popup.close(); openGlobalCachePreview(); };
   }
-  for (const btn of $$('[data-audit-app]')) {
-    btn.onclick=()=>{
-      const appId=btn.dataset.auditApp;
-      const app=ui.apps.find(a=>a.id===appId);
-      popup.close();
-      if (app) {
-        ui.selected=app.id;
-        renderList();
-        showPreview(app,false);
-      }
-    };
-  }
-  for (const btn of $$('[data-audit-orphan]')) {
-    btn.onclick=()=>{
-      const profile=btn.dataset.auditOrphan;
-      const name=btn.dataset.auditName || profile;
-      popup.close();
-      openOrphanPreview(profile,name);
-    };
-  }
+  switchAuditTab(activeTab);
 }
 async function returnToList() {
   if (ui.busy) return;

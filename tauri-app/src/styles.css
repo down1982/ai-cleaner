@@ -273,6 +273,7 @@ textarea {display:block;width:100%;margin:8px 0;font-size:12px;line-height:18px;
 .audit-table {max-height:190px;border:1px solid var(--border);margin-top:6px}
 .audit-table tbody td {height:32px;font-size:12.5px}
 .audit-act {padding:2px 9px;font-size:12px;height:24px;min-width:0}
+.audit-tabs {padding:0 0 10px;margin-bottom:8px;border-bottom:1px solid var(--light)}
 @keyframes turn {to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce) {.loading svg {animation:none}}
 @media (max-width:1000px) {

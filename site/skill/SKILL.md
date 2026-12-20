@@ -22,11 +22,15 @@ description: AI Cleaner 本地 AI 应用深度体检、安全归档卸载与恢�
 - **macOS**：检查 `/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli` 是否存在。
   - 如有，优先使用原生 CLI 执行经单元测试与 SHA-256 校验的操作（已支持 8 大 AI 生态：`orca`、`codex`、`claude`、`cursor`、`windsurf`、`openclaw`、`opencode`、`antigravity`）：
     - `ai-cleaner-cli helper-status`（检查特权助手授权状态）
-    - `ai-cleaner-cli scan <app>` / `ai-cleaner-cli scan-leftovers <profile>`
+    - `ai-cleaner-cli audit --json` / `ai-cleaner-cli list-apps --ai --json`（全机 AI 生态体检与孤儿残留扫描）
+    - `ai-cleaner-cli scan-models --json` / `ai-cleaner-cli scan-shared --json`（本地大模型权重与跨 Agent Skills/MCP/Hooks 体检）
+    - `ai-cleaner-cli scan <app>` / `ai-cleaner-cli scan-in-app <app> --json` / `ai-cleaner-cli scan-leftovers <profile>`
+    - `ai-cleaner-cli clean-in-app <app> [--categories cache,runtime] [--confirm]`（不带 `--confirm` 时仅输出 dry-run 计划）
     - `ai-cleaner-cli export-sessions <app> --out <zip> --stop-first`
     - `ai-cleaner-cli uninstall-and-clean <app> --confirm`
-    - `ai-cleaner-cli list-backups` / `ai-cleaner-cli verify <zip>`
+    - `ai-cleaner-cli list-backups --json` / `ai-cleaner-cli verify <zip>`
     - `ai-cleaner-cli restore <zip> [--out <dir>] [--only <filter>] [--in-place --confirm]`
+    - `ai-cleaner-cli mcp`（标准只读 Stdio MCP Server，暴露 6 个只读体检与验真工具）
 
 若本机尚未安装 AI Cleaner 客户端，**无需下载客户端**，直接由本 Agent 按第 3 节与第 4 节铁律手工完成全流程。
 

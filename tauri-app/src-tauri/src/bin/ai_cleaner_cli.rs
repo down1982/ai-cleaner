@@ -1,7 +1,7 @@
 use ai_cleaner_lib::{
-    audit, clean, config, leftovers,
+    audit, clean, config, leftovers, mcp_server, models,
     model::AppEntry,
-    registry, rules, transfer, workflow,
+    registry, rules, shared_layer, transfer, workflow,
 };
 #[cfg(target_os = "macos")]
 use ai_cleaner_lib::model::Install;
@@ -16,16 +16,21 @@ fn usage() {
          \tai-cleaner-cli helper-status\n\
          \tai-cleaner-cli install-helper\n\
          \tai-cleaner-cli uninstall-helper\n\
+         \tai-cleaner-cli list-apps [--ai] [--json]\n\
          \tai-cleaner-cli audit [--json]\n\
+         \tai-cleaner-cli scan-models [--json]\n\
+         \tai-cleaner-cli scan-shared [--json]\n\
          \tai-cleaner-cli scan <app-query>\n\
-         \tai-cleaner-cli scan-in-app <app-query>\n\
+         \tai-cleaner-cli scan-in-app <app-query> [--json]\n\
+         \tai-cleaner-cli clean-in-app <app-query> [--categories cache,runtime] [--skip-cache-backup] [--confirm] [--json]\n\
          \tai-cleaner-cli scan-leftovers <profile>\n\
          \tai-cleaner-cli clean-leftovers <profile> --confirm\n\
          \tai-cleaner-cli export-sessions <app-query> --out <zip-path> [--stop-first]\n\
          \tai-cleaner-cli uninstall-and-clean <app-query> --confirm\n\
-         \tai-cleaner-cli list-backups\n\
+         \tai-cleaner-cli list-backups [--json]\n\
          \tai-cleaner-cli verify <zip-path>\n\
-         \tai-cleaner-cli restore <zip-path> [--out <dir>] [--only <filter>] [--in-place --confirm]"
+         \tai-cleaner-cli restore <zip-path> [--out <dir>] [--only <filter>] [--in-place --confirm]\n\
+         \tai-cleaner-cli mcp"
     );
 }
 
@@ -163,11 +168,289 @@ fn cmd_scan(query: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_scan_in_app(query: &str) -> Result<(), String> {
+fn cmd_list_apps(only_ai: bool, as_json: bool) -> Result<(), String> {
+    let catalog = rules::Catalog::baseline();
+    let inventory = registry::list_installed(&catalog);
+    let filtered: Vec<&AppEntry> = inventory
+        .apps
+        .iter()
+        .filter(|a| !only_ai || a.ai_profile.is_some())
+        .collect();
+    if as_json {
+        let rows: Vec<serde_json::Value> = filtered
+            .iter()
+            .map(|a| {
+                serde_json::json!({
+                    "id": a.id,
+                    "name": a.name,
+                    "version": a.version,
+                    "installType": a.install_type,
+                    "aiProfile": a.ai_profile,
+                    "dataProfile": a.data_profile,
+                    "canUninstall": a.can_uninstall,
+                    "location": a.install_location
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"count": rows.len(), "apps": rows}))
+                .map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    println!("已安装应用 ({} 款):", filtered.len());
+    for app in filtered {
+        println!(
+            "  {:<24} {:<16} {:<12} {}",
+            app.name,
+            app.ai_profile.as_deref().unwrap_or("-"),
+            app.install_type,
+            app.version
+        );
+    }
+    Ok(())
+}
+
+fn cmd_scan_models(as_json: bool) -> Result<(), String> {
+    let report = models::scan_local_models();
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    println!(
+        "本地大模型权重扫描（共 {} 个模型 · 合计 {} B · 耗时 {} ms）",
+        report.total_models, report.total_bytes, report.duration_ms
+    );
+    for m in &report.models {
+        println!(
+            "  [{:<11}] {:>12} B  {:<8} {} | {}",
+            m.provider,
+            m.size_bytes,
+            if m.quantization.is_empty() { "-" } else { &m.quantization },
+            m.name,
+            m.detail
+        );
+    }
+    Ok(())
+}
+
+fn cmd_scan_shared(as_json: bool) -> Result<(), String> {
+    let report = shared_layer::scan_shared_layer();
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    println!(
+        "跨 Agent 共享层体检（{} 个目录 · {} 个技能 · 耗时 {} ms）",
+        report.scanned_roots, report.total_skills, report.duration_ms
+    );
+    println!(
+        "  失效软链: {} 项\n  完全一致重复技能副本: {} 项 (可省 {} B)\n  Hook/MCP 失效绝对路径: {} 项",
+        report.dangling_links.len(),
+        report.duplicate_skills.len(),
+        report.reclaimable_bytes,
+        report.dead_config_refs.len()
+    );
+    for l in &report.dangling_links {
+        println!("  [断链] [{}] {} -> {}", l.agent, l.path, l.target);
+    }
+    for d in &report.duplicate_skills {
+        println!(
+            "  [重复] {} ({} B): {} == {}",
+            d.skill_name, d.reclaimable_bytes, d.duplicate_path, d.canonical_path
+        );
+    }
+    for r in &report.dead_config_refs {
+        println!(
+            "  [死路径] [{}] {} ({}) -> {}",
+            r.config_agent, r.config_path, r.key_hint, r.missing_path
+        );
+    }
+    Ok(())
+}
+
+fn cmd_clean_in_app(
+    query: &str,
+    categories: Option<&str>,
+    skip_cache_backup: bool,
+    confirm: bool,
+    as_json: bool,
+) -> Result<(), String> {
+    let catalog = rules::Catalog::baseline();
+    let inventory = registry::list_installed(&catalog);
+    let app = find_app(&inventory.apps, query)?;
+    let (scan_res, preview_opt) = workflow::scan_in_app(&inventory, &app.id, 1)?;
+    let allowed_cats: Option<std::collections::BTreeSet<String>> = categories.map(|raw| {
+        raw.split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+    let chosen_items: Vec<_> = scan_res
+        .items
+        .iter()
+        .filter(|i| {
+            if !i.selectable {
+                return false;
+            }
+            if let Some(cats) = &allowed_cats {
+                i.category
+                    .as_deref()
+                    .is_some_and(|c| cats.contains(&c.to_ascii_lowercase()))
+            } else {
+                matches!(i.category.as_deref(), Some("cache" | "runtime"))
+            }
+        })
+        .cloned()
+        .collect();
+
+    if !confirm {
+        let total_bytes: u64 = chosen_items.iter().map(|i| i.size).sum();
+        if as_json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "dryRun": true,
+                    "app": app.name,
+                    "matchedCount": chosen_items.len(),
+                    "totalBytes": total_bytes,
+                    "items": chosen_items
+                }))
+                .map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "[Dry-Run] 应用 {} 匹配 {} 项 ({} B)。未执行清理，如需执行请加 --confirm。",
+                app.name,
+                chosen_items.len(),
+                total_bytes
+            );
+            for item in &chosen_items {
+                println!(
+                    "  [{}] {:>10} B | {} | {}",
+                    item.category.as_deref().unwrap_or("-"),
+                    item.size,
+                    item.owner,
+                    item.path
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    let preview = preview_opt.ok_or("当前应用没有可执行清理的项目或备份目录不可用。")?;
+    if chosen_items.is_empty() {
+        return Err("所选分类下没有可清理项。".into());
+    }
+    let backup_dir = preview.backup_dir.clone();
+    let mut direct_caches = Vec::new();
+    let mut archived_items = Vec::new();
+    for item in chosen_items {
+        let is_cache = matches!(item.category.as_deref(), Some("cache" | "runtime"));
+        if skip_cache_backup && is_cache && item.action_kind.as_deref() != Some("sqlite_delete") {
+            direct_caches.push(item);
+        } else {
+            archived_items.push(item);
+        }
+    }
+
+    let mut cleaned_items = 0usize;
+    let mut cleaned_files = 0u64;
+    let mut freed_bytes = 0u64;
+    let mut backup_zip: Option<String> = None;
+
+    if !archived_items.is_empty() {
+        let mut plan_items = archived_items;
+        let plan = clean::Plan::capture_multi(
+            1,
+            &preview.app_id,
+            &preview.app_name,
+            &preview.profile,
+            backup_dir.clone(),
+            &mut plan_items,
+        )
+        .map_err(|e| e.to_string())?;
+        let all_ids = plan.all_group_ids();
+        let control = transfer::Control::default();
+        let mut progress = control.begin(1, |_| {});
+        let res = clean::run_checked(&plan, &all_ids, &mut progress, || Ok(()));
+        if !res.ok {
+            let msg = res
+                .failure
+                .map(|f| format!("{}: {}", f.message, f.detail))
+                .unwrap_or_else(|| "清理失败".into());
+            return Err(msg);
+        }
+        cleaned_items += res.cleaned_items;
+        cleaned_files += res.cleaned_files;
+        freed_bytes += res.freed_bytes;
+        backup_zip = res.backup.map(|b| b.zip_path);
+    }
+
+    if !direct_caches.is_empty() {
+        let control = transfer::Control::default();
+        let mut progress = control.begin(2, |_| {});
+        let res = clean::delete_paths_without_backup(&direct_caches, &backup_dir, &mut progress);
+        if !res.ok {
+            let msg = res
+                .failure
+                .map(|f| format!("{}: {}", f.message, f.detail))
+                .unwrap_or_else(|| "缓存清理失败".into());
+            return Err(msg);
+        }
+        cleaned_items += res.cleaned_items;
+        cleaned_files += res.cleaned_files;
+        freed_bytes += res.freed_bytes;
+    }
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "app": app.name,
+                "cleanedItems": cleaned_items,
+                "cleanedFiles": cleaned_files,
+                "freedBytes": freed_bytes,
+                "backupZip": backup_zip
+            }))
+            .map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "应用内清理完成（{}）：处理 {} 项，清理 {} 个文件，释放 {} B{}",
+            app.name,
+            cleaned_items,
+            cleaned_files,
+            freed_bytes,
+            backup_zip
+                .as_deref()
+                .map(|z| format!("\n归档 ZIP: {z}"))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_scan_in_app(query: &str, as_json: bool) -> Result<(), String> {
     let catalog = rules::Catalog::baseline();
     let inventory = registry::list_installed(&catalog);
     let app = find_app(&inventory.apps, query)?;
     let (scan_res, _preview) = workflow::scan_in_app(&inventory, &app.id, 1)?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&scan_res).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     println!("应用: {} ({})", app.name, app.id);
     println!(
         "AI Profile: {}  Data Profile: {}  发现内部资产: {} 项",
@@ -448,10 +731,17 @@ fn cmd_verify(zip_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_list_backups() -> Result<(), String> {
+fn cmd_list_backups(as_json: bool) -> Result<(), String> {
     let cfg = config::load();
     let dir = PathBuf::from(&cfg.backup_dir);
     let history = clean::history::list(&dir).map_err(|e| format!("读取归档目录失败：{e}"))?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&history).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     println!("AI Cleaner 自有归档目录: {} (共 {} 份)", history.directory.display(), history.total);
     for rec in &history.records {
         if let Some(problem) = &rec.problem {
@@ -554,8 +844,50 @@ fn run() -> Result<(), String> {
         "helper-status" if args.len() == 1 => cmd_helper_status(),
         "install-helper" if args.len() == 1 => cmd_install_helper(),
         "uninstall-helper" if args.len() == 1 => cmd_uninstall_helper(),
+        "list-apps" => {
+            let only_ai = args[1..].iter().any(|a| a == "--ai");
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            cmd_list_apps(only_ai, as_json)
+        }
+        "scan-models" => {
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            cmd_scan_models(as_json)
+        }
+        "scan-shared" => {
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            cmd_scan_shared(as_json)
+        }
         "scan" if args.len() == 2 => cmd_scan(&args[1]),
-        "scan-in-app" if args.len() == 2 => cmd_scan_in_app(&args[1]),
+        "scan-in-app" if args.len() >= 2 => {
+            let as_json = args[2..].iter().any(|a| a == "--json");
+            cmd_scan_in_app(&args[1], as_json)
+        }
+        "clean-in-app" => {
+            if args.len() < 2 {
+                usage();
+                return Err("缺少应用名称。".into());
+            }
+            let query = &args[1];
+            let mut categories: Option<String> = None;
+            let mut skip_cache_backup = false;
+            let mut confirm = false;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--categories" => {
+                        i += 1;
+                        categories = Some(args.get(i).ok_or("--categories 需要分类列表。")?.clone());
+                    }
+                    "--skip-cache-backup" => skip_cache_backup = true,
+                    "--confirm" => confirm = true,
+                    "--json" => as_json = true,
+                    other => return Err(format!("未知参数：{other}")),
+                }
+                i += 1;
+            }
+            cmd_clean_in_app(query, categories.as_deref(), skip_cache_backup, confirm, as_json)
+        }
         "scan-leftovers" if args.len() == 2 => cmd_scan_leftovers(&args[1]),
         "clean-leftovers" => {
             if args.len() < 2 {
@@ -601,7 +933,11 @@ fn run() -> Result<(), String> {
             let as_json = args[1..].iter().any(|a| a == "--json");
             cmd_audit(as_json)
         }
-        "list-backups" if args.len() == 1 => cmd_list_backups(),
+        "list-backups" => {
+            let as_json = args[1..].iter().any(|a| a == "--json");
+            cmd_list_backups(as_json)
+        }
+        "mcp" if args.len() == 1 => mcp_server::run_stdio(),
         "verify" if args.len() == 2 => cmd_verify(Path::new(&args[1])),
         "restore" => {
             if args.len() < 2 {

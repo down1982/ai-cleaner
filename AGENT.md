@@ -48,14 +48,19 @@ irm "https://down1982.github.io/ai-cleaner/skill/SKILL.md" -OutFile "$HOME\.agen
 
 ```bash
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" helper-status
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-apps [--ai] [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" audit [--json]
-"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan orca
-"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-in-app codex
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-models [--json]
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-shared [--json]
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan <app>
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-in-app <app> [--json]
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" clean-in-app <app> [--categories cache,runtime] [--skip-cache-backup] [--confirm] [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" export-sessions orca --out ~/Downloads/orca-sessions.zip --stop-first
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean orca --confirm
-"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" verify <归档.zip>
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore <归档.zip> [--only hooks.json] [--in-place --confirm]
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" mcp   # 启动只读 Stdio MCP Server（6 工具）
 ```
 
 > 离线残留画像扫描与清理还支持 `scan-leftovers <profile>` 与 `clean-leftovers <profile> --confirm`；原位覆盖恢复（`--in-place`）必须显式附带 `--confirm` 且会自动创建防误删备份。

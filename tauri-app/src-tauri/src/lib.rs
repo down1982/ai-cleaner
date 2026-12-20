@@ -1,6 +1,9 @@
 pub mod audit;
 pub mod clean;
 pub mod export_md;
+pub mod mcp_server;
+pub mod models;
+pub mod shared_layer;
 #[cfg(windows)]
 mod cli;
 mod client;
@@ -590,6 +593,51 @@ fn scan_orphan_profile(
 }
 
 #[tauri::command(async)]
+fn scan_local_models(state: State<'_, Arc<Backend>>) -> Result<models::ModelScanReport, String> {
+    let _session = state.begin()?;
+    Ok(models::scan_local_models())
+}
+
+#[tauri::command(async)]
+fn delete_local_models(
+    paths: Vec<String>,
+    state: State<'_, Arc<Backend>>,
+) -> Result<models::ModelDeleteReport, String> {
+    let _session = state.begin()?;
+    let _writer = state.writer()?;
+    models::delete_local_models(&paths)
+}
+
+#[tauri::command(async)]
+fn scan_shared_layer(
+    state: State<'_, Arc<Backend>>,
+) -> Result<shared_layer::SharedLayerReport, String> {
+    let _session = state.begin()?;
+    Ok(shared_layer::scan_shared_layer())
+}
+
+#[tauri::command(async)]
+fn clean_dangling_symlinks(
+    paths: Vec<String>,
+    state: State<'_, Arc<Backend>>,
+) -> Result<shared_layer::SharedFixReport, String> {
+    let _session = state.begin()?;
+    let _writer = state.writer()?;
+    shared_layer::clean_dangling_symlinks(&paths)
+}
+
+#[tauri::command(async)]
+fn deduplicate_skill_copy(
+    duplicate_path: String,
+    canonical_path: String,
+    state: State<'_, Arc<Backend>>,
+) -> Result<shared_layer::SharedFixReport, String> {
+    let _session = state.begin()?;
+    let _writer = state.writer()?;
+    shared_layer::deduplicate_skill_copy(&duplicate_path, &canonical_path)
+}
+
+#[tauri::command(async)]
 fn list_backups(
     source_id: Option<u64>,
     state: State<'_, Arc<Backend>>,
@@ -909,6 +957,11 @@ pub fn run() {
             scan_global_safe_caches,
             scan_orphan_profile,
             export_in_app_markdown,
+            scan_local_models,
+            delete_local_models,
+            scan_shared_layer,
+            clean_dangling_symlinks,
+            deduplicate_skill_copy,
             discard_preview,
             run_uninstall,
             clean_items,
