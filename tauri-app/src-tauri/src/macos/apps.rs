@@ -88,11 +88,74 @@ fn infer_publisher(bundle_id: &str, dict: &plist::Dictionary) -> String {
     String::new()
 }
 
+// Optional products may be moved to Trash, never passed to the privileged
+// remover. Keep the identifier AND the installation layout in the allowlist.
+pub fn optional_apple_app(bundle_id: &str, path: &Path) -> bool {
+    bundle_id.eq_ignore_ascii_case("com.apple.garageband10")
+        && (path == Path::new("/Applications/GarageBand.app")
+            || path == util::home_dir().join("Applications/GarageBand.app"))
+}
+
 pub fn is_protected_system_app(bundle_id: &str, app_path: &Path) -> bool {
     let lower = bundle_id.to_ascii_lowercase();
-    lower.starts_with("com.apple.")
-        || app_path.starts_with("/System/")
+    app_path.starts_with("/System")
         || lower == "com.eyelocal.aicleaner"
+        || (lower == UNITY_EDITOR && trash_target(bundle_id, app_path).is_none())
+        || (lower.starts_with("com.apple.") && !optional_apple_app(bundle_id, app_path))
+}
+
+pub const UNITY_EDITOR: &str = "com.unity3d.unityeditor5.x";
+
+/// Only a Hub-managed version, never the editor collection or the Hub itself.
+fn editor_root(path: &Path, base: &Path) -> Option<PathBuf> {
+    let root = path.parent()?;
+    let version = root.file_name()?.to_str()?;
+    if root.parent()? != base
+        || path.file_name()? != "Unity.app"
+        || !version.as_bytes().first()?.is_ascii_digit()
+        || !version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'.')
+        || !root.join("metadata.hub.json").is_file()
+        || !root.join("modules.json").is_file()
+    {
+        return None;
+    }
+    for entry in fs::read_dir(root).ok()? {
+        let entry = entry.ok()?;
+        match entry.file_name().to_str()? {
+            "Unity.app" | "Documentation" | "PlaybackEngines"
+                if entry.file_type().ok()?.is_dir() => {}
+            "modules.json" | "metadata.hub.json" | ".DS_Store"
+                if entry.file_type().ok()?.is_file() => {}
+            "Unity Bug Reporter.app"
+                if entry.file_type().ok()?.is_symlink()
+                    && fs::read_link(entry.path()).ok()?
+                        == Path::new("Unity.app/Contents/Helpers/Unity Bug Reporter.app") => {}
+            _ => return None,
+        }
+    }
+    Some(root.to_path_buf())
+}
+
+fn editor_base() -> PathBuf {
+    util::home_dir().join("Applications/UnityEditors")
+}
+
+pub fn trash_target(bundle_id: &str, path: &Path) -> Option<PathBuf> {
+    if optional_apple_app(bundle_id, path) {
+        return Some(path.to_path_buf());
+    }
+    if bundle_id.eq_ignore_ascii_case(UNITY_EDITOR) {
+        return editor_root(path, &editor_base());
+    }
+    None
+}
+
+pub fn bundle_only(bundle_id: &str) -> bool {
+    bundle_id.to_ascii_lowercase().starts_with("com.apple.")
+        || bundle_id.eq_ignore_ascii_case(UNITY_EDITOR)
+        || bundle_id.eq_ignore_ascii_case("com.eyelocal.aicleaner")
 }
 
 pub fn data_profile_for(bundle_id: &str, name: &str) -> Option<&'static str> {
@@ -135,7 +198,12 @@ fn scan_bundle(app_path: &Path) -> Option<AppEntry> {
     let value = Value::from_file(&info_plist).ok()?;
     let dict = value.as_dictionary()?;
     let bundle_id = plist_string(dict, "CFBundleIdentifier");
-    if bundle_id.is_empty() {
+    // The ID is also used as a single filename under Library.
+    if bundle_id.is_empty()
+        || bundle_id == "."
+        || bundle_id == ".."
+        || bundle_id.contains(['/', '\\', '\0'])
+    {
         return None;
     }
     let display = plist_string(dict, "CFBundleDisplayName");
@@ -187,6 +255,37 @@ fn scan_bundle(app_path: &Path) -> Option<AppEntry> {
     })
 }
 
+// Inventory deliberately coalesces identical bundle IDs. Never assume that
+// one visible row proves a shared profile has only one installation.
+pub(super) fn matching_bundles(id: &str) -> Result<usize, String> {
+    let mut count = 0;
+    for root in [
+        PathBuf::from("/Applications"),
+        util::home_dir().join("Applications"),
+    ] {
+        let entries = match fs::read_dir(root) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        for dir in entries {
+            let path = dir.map_err(|e| e.to_string())?.path();
+            if path.extension().is_none_or(|s| s != "app") {
+                continue;
+            }
+            if let Ok(info) = Value::from_file(path.join("Contents/Info.plist")) {
+                if info
+                    .as_dictionary()
+                    .is_some_and(|d| plist_string(d, "CFBundleIdentifier").eq_ignore_ascii_case(id))
+                {
+                    count += 1;
+                }
+            }
+        }
+    }
+    Ok(count)
+}
+
 pub fn installed() -> (Vec<AppEntry>, bool) {
     let roots = [
         PathBuf::from("/Applications"),
@@ -204,7 +303,11 @@ pub fn installed() -> (Vec<AppEntry>, bool) {
                 continue;
             }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("app") {
                 if let Some(app) = scan_bundle(&path) {
@@ -215,5 +318,98 @@ pub fn installed() -> (Vec<AppEntry>, bool) {
             }
         }
     }
+    let base = editor_base();
+    if fs::canonicalize(&base).is_ok_and(|real| real == base) {
+        if let Ok(versions) = fs::read_dir(&base) {
+            for version in versions.flatten() {
+                let path = version.path().join("Unity.app");
+                if !version.file_type().is_ok_and(|t| t.is_dir())
+                    || editor_root(&path, &base).is_none()
+                {
+                    continue;
+                }
+                if let Some(mut app) = scan_bundle(&path) {
+                    if app.id != format!("macapp|{UNITY_EDITOR}") {
+                        continue;
+                    }
+                    let ver = version.file_name().to_string_lossy().into_owned();
+                    app.id = format!("{}|{ver}", app.id);
+                    app.name = "Unity Editor".into();
+                    app.version = ver;
+                    app.install_location = version.path().to_string_lossy().into_owned();
+                    if seen.insert(app.id.clone()) {
+                        apps.push(app);
+                    }
+                }
+            }
+        }
+    }
     (apps, complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_apps_do_not_allow_apple_or_system_wildcards() {
+        let gb = "com.apple.garageband10";
+        let path = Path::new("/Applications/GarageBand.app");
+        assert!(!is_protected_system_app(gb, path));
+        assert_eq!(trash_target(gb, path).as_deref(), Some(path));
+        for other in [
+            "/Applications/Notes.app",
+            "/System/Applications/GarageBand.app",
+            "/Applications/Tools/GarageBand.app",
+            "/Applications/../GarageBand.app",
+        ] {
+            assert!(is_protected_system_app(gb, Path::new(other)));
+        }
+        for id in [
+            "com.apple.Safari",
+            "com.apple.garageband10.helper",
+            "com.eyelocal.aicleaner",
+        ] {
+            assert!(is_protected_system_app(id, path));
+            assert!(trash_target(id, path).is_none());
+        }
+    }
+
+    #[test]
+    fn bundle_identity_must_be_one_filename() {
+        let f = crate::tests::Fixture::new();
+        let path = f.path.join("Sample.app");
+        fs::create_dir_all(path.join("Contents")).unwrap();
+        for id in [
+            "..",
+            ".",
+            "/tmp",
+            "../Other",
+            "other/app",
+            "com.example.Sample",
+        ] {
+            let mut dict = plist::Dictionary::new();
+            dict.insert("CFBundleIdentifier".into(), Value::String(id.into()));
+            Value::Dictionary(dict)
+                .to_file_xml(path.join("Contents/Info.plist"))
+                .unwrap();
+            assert_eq!(scan_bundle(&path).is_some(), id == "com.example.Sample");
+        }
+    }
+
+    #[test]
+    fn editor_requires_a_single_dedicated_version_directory() {
+        let f = crate::tests::Fixture::new();
+        let root = f.path.join("6000.6.11f1");
+        let path = root.join("Unity.app");
+        fs::create_dir_all(&path).unwrap();
+        assert!(editor_root(&path, &f.path).is_none());
+        for file in ["metadata.hub.json", "modules.json"] {
+            fs::write(root.join(file), b"{}").unwrap();
+        }
+        assert_eq!(editor_root(&path, &f.path), Some(root.clone()));
+        assert!(editor_root(&path, &root).is_none());
+        fs::create_dir(root.join("MyProject")).unwrap();
+        assert!(editor_root(&path, &f.path).is_none());
+    }
 }

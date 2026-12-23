@@ -14,6 +14,9 @@ use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 #[cfg(windows)]
+mod global;
+
+#[cfg(windows)]
 #[derive(Clone)]
 struct Npm {
     node: PathBuf,
@@ -329,21 +332,8 @@ pub fn installed() -> (Vec<AppEntry>, bool) {
             providers.first().map(|npm| (npm, prefix.as_path())),
             "npm",
         );
-        complete &= add_root(
-            &mut output,
-            &mut seen,
-            &local.join(r"pnpm\global\node_modules"),
-            None,
-            "pnpm",
-        );
     }
-    complete &= add_root(
-        &mut output,
-        &mut seen,
-        &util::home_dir().join(r".bun\install\global\node_modules"),
-        None,
-        "bun",
-    );
+    complete &= global::scan(&mut output, &mut seen);
     (output, complete)
 }
 
@@ -359,11 +349,37 @@ fn add_root(
         Ok(path) => path,
         Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
     };
+    if !crate::cli::managers::local(&canonical) {
+        return false;
+    }
     if !seen.insert(canonical.to_string_lossy().to_lowercase()) {
         return true;
     }
     let (packages, complete) = packages(root);
+    let direct = if manager == "npm" {
+        None
+    } else {
+        match global::direct_packages(root) {
+            Ok(names) => names,
+            Err(()) => return false,
+        }
+    };
     for (path, pkg) in packages {
+        if manager != "npm"
+            && !direct.as_ref().map_or_else(
+                || local_profile(&pkg.name).is_some(),
+                |declared| declared.contains(&pkg.name),
+            )
+        {
+            continue;
+        }
+        if manager != "npm"
+            && !path
+                .canonicalize()
+                .is_ok_and(|p| crate::cli::managers::local(&p))
+        {
+            continue;
+        }
         let can_uninstall = provider.is_some();
         let install = provider
             .map(|(npm, prefix)| Install::Npm {

@@ -79,7 +79,7 @@ function locationText(value) {
 }
 function appIcon(app, size=18) {
   const src = ui.icons.get(app.id);
-  const type = app.kind === 'cli' ? 'cli' : ['npm','pnpm','bun'].includes(app.kind) ? 'npm' : 'app';
+  const type = ['cli','winget','scoop'].includes(app.kind) ? 'cli' : ['npm','pnpm','bun','yarn'].includes(app.kind) ? 'npm' : 'app';
   const image = src ? '<img width="'+size+'" height="'+size+'" src="'+esc(src)+'" alt="">' : icon(type,size);
   return '<span class="app-icon '+type+'" aria-hidden="true">'+image+'</span>';
 }
@@ -88,14 +88,24 @@ const packageNames = new Map([
   ['@google/gemini-cli','Gemini CLI'],['opencode-ai','OpenCode'],['@opencode/cli','OpenCode'],['@opencode-ai/cli','OpenCode']
 ]);
 function productName(app) {
-  return (['npm','pnpm','bun'].includes(app.kind) && packageNames.get(app.name.toLowerCase())) || app.name;
+  return (['npm','pnpm','bun','yarn'].includes(app.kind) && packageNames.get(app.name.toLowerCase())) || app.name;
 }
 function fullName(app) {
   return productName(app) === app.name ? app.name : productName(app) + '  ·  ' + app.name;
 }
+// Hide only a redundant suffix when the exact version has its own column.
+// Keep registry names, action tokens, search keys and confirmations intact.
+function listName(app) {
+  const name=productName(app);
+  const version=app.version?.trim();
+  if (!version || !version.includes('.') || !name.endsWith(' '+version)) return name;
+  return name.slice(0,-version.length-1).replace(/\s+(?:版本|version)$/i,'').trim() || name;
+}
 function sourceLabel(app) {
   if (app.kind==='msix') return 'MSIX';
-  if (app.kind==='cli') return '独立 CLI · PATH';
+  if (app.kind==='cli') return app.installType.includes('官方安装器')?'CLI · 官方安装器':'独立 CLI · PATH';
+  if (app.kind==='yarn') return 'Yarn Classic';
+  if (app.kind==='bun') return 'Bun 全局包';
   if (app.kind==='app') {
     if (app.installType.includes('macOS')) return 'macOS';
     return app.installType.includes('MSI') ? 'Windows · MSI' : 'Windows';

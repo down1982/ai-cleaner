@@ -16,6 +16,14 @@ const KNOWN_ORPHAN_PROFILES: &[&str] = &[
     "openclaw",
     "opencode",
     "antigravity",
+    "kirocrew",
+    "t3-code",
+    "obs-studio",
+    "epic-games-launcher",
+    "videofusion",
+    "pycharm",
+    "datagrip",
+    "dbeaver",
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -185,6 +193,9 @@ pub fn run_audit(inventory: &registry::Inventory) -> AuditReport {
                     let cfg_ref = &cfg;
                     scope.spawn(move || {
                         let synth = crate::macos::leftovers::synthetic_uninstalled_app(profile)?;
+                        if !workflow::can_clean(inventory, &synth.id, profile) {
+                            return None;
+                        }
                         let scan = leftovers::scan(&synth, cfg_ref, true);
                         let actionable: Vec<&Leftover> = scan
                             .items
@@ -380,6 +391,9 @@ pub fn scan_orphan_profile(
     }
     let synth = crate::macos::leftovers::synthetic_uninstalled_app(&normalized)
         .ok_or_else(|| format!("不支持的孤儿残留画像：{profile}"))?;
+    if !workflow::can_clean(inventory, &synth.id, &normalized) {
+        return Err("安装清单不完整或应用仍在使用这些数据。".into());
+    }
     workflow::scan_orphan(&synth, &normalized, plan_id)
 }
 
@@ -448,5 +462,10 @@ mod tests {
         let installed = crate::macos::leftovers::synthetic_uninstalled_app("codex").unwrap();
         inv.apps.push(installed);
         assert!(scan_orphan_profile(&inv, "codex", 2).is_err());
+        let desktop = crate::macos::leftovers::synthetic_uninstalled_app("obs-studio").unwrap();
+        inv.apps.push(desktop);
+        assert!(scan_orphan_profile(&inv, "obs-studio", 3).is_err());
+        inv.complete = false;
+        assert!(scan_orphan_profile(&inv, "dbeaver", 4).is_err());
     }
 }

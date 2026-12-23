@@ -94,7 +94,9 @@ pub fn scan_in_app(
     if matches!(app.install, crate::model::Install::MacApp { .. }) {
         return crate::macos::leftovers::scan_in_app(app, config, installed_profiles);
     }
-    let mut result = collect(app, config, true, false);
+    // The generic inventory contains shared profile data, not per-app cleanup
+    // rules. Only an uninstall with a verified cleanup plan may delete it.
+    let mut result = collect(app, config, false, false);
     result.in_app = true;
     for item in &mut result.items {
         item.default_selected = false;
@@ -200,6 +202,30 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             "安装目录"
         };
         add(Path::new(&app.install_location), owner, false, false);
+    }
+    #[cfg(windows)]
+    if !backup_only && app.local_backup_profile() == Some("claude") {
+        let home = crate::util::home_dir();
+        add(&home.join(".claude.json"), "Claude 共用配置", false, false);
+        if let Ok(entries) = fs::read_dir(&home) {
+            for e in entries.flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".claude.json.backup")
+                    && e.file_type().is_ok_and(|t| t.is_file())
+                {
+                    add(&e.path(), "Claude 共用配置备份", false, false);
+                }
+            }
+        }
+        if let Some(local) = env_dir("LOCALAPPDATA") {
+            add(
+                &local.join("claude-cli-nodejs"),
+                "Claude 共用缓存",
+                false,
+                false,
+            );
+        }
     }
     #[cfg(windows)]
     if !backup_only

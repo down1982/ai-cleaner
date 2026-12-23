@@ -1,7 +1,7 @@
 use super::*;
 use crate::tests::Fixture;
 
-fn pe(marker: u8) -> Vec<u8> {
+pub(super) fn pe(marker: u8) -> Vec<u8> {
     let mut bytes = vec![0; 69];
     bytes[..2].copy_from_slice(b"MZ");
     bytes[60] = 64;
@@ -10,7 +10,7 @@ fn pe(marker: u8) -> Vec<u8> {
     bytes
 }
 
-fn junction(path: &Path, target: &Path) {
+pub(super) fn junction(path: &Path, target: &Path) {
     let ps = |p: &Path| p.to_string_lossy().replace('\'', "''");
     let script = format!(
         "New-Item -ItemType Junction -Path '{}' -Target '{}' | Out-Null",

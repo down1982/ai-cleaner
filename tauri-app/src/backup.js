@@ -101,11 +101,11 @@ function renderPreviewFilters() {
   }).join('') : '';
   const origin=originCount ? '<button type="button" class="origin-toggle" data-origin-toggle aria-pressed="'+
     p.originOnly+'" title="只显示软链、拷贝副本或已卸载应用的残留">仅看拷贝/软链/残留 '+count(originCount)+'</button>' : '';
-  const hasCaches=result.inApp && result.items.some(i=>i.selectable && (i.category==='cache'||i.category==='runtime'));
+  const hasCaches=result.inApp && result.items.some(i=>i.selectable && i.category==='cache');
   const tools='<div class="preview-tools">'+
     '<input type="search" id="preview-search" class="preview-search" placeholder="筛选标题、路径或归属…" aria-label="筛选预览项目" spellcheck="false" autocomplete="off" value="'+esc(p.searchQuery||'')+'">'+
     '<button type="button" data-sort-size aria-pressed="'+Boolean(p.sortBySize)+'" title="按体积从大到小排序">按体积排序</button>'+
-    (hasCaches?'<button type="button" data-pick-caches title="只勾选安全缓存与运行时">只选缓存</button>':'')+
+    (hasCaches?'<button type="button" data-pick-caches title="清除其他选择，仅勾选可清理的缓存">只选缓存</button>':'')+
     (result.planId&&!result.backupOnly?'<button type="button" data-clear-sel title="清空全部勾选">清空</button>':'')+
     '</div>';
   box.hidden=false;
@@ -130,7 +130,7 @@ function renderPreviewFilters() {
   if (pickCaches) pickCaches.onclick=()=>{
     p.selected.clear();
     for (const item of result.items) {
-      if (item.selectable && (item.category==='cache'||item.category==='runtime')) p.selected.add(item.id);
+      if (item.selectable && item.category==='cache') p.selected.add(item.id);
     }
     renderPreview();
   };
@@ -156,8 +156,9 @@ function renderPreviewRowsOnly() {
   const only=r.backupOnly;
   const inApp=Boolean(r.inApp);
   const shown=visibleItems();
+  const index=new Map(r.items.map((item,i)=>[item.id,i]));
   $('#file-rows').innerHTML=shown.map((item)=>{
-    const i=r.items.indexOf(item);
+    const i=index.get(item.id);
     const muted=!item.backup;
     const check=only?(item.backup?icon('check',16):''):'<input aria-label="选择'+display(item.owner)+'" type="checkbox" data-item="'+
       i+'" '+(selected.has(item.id)?'checked ':'')+(!item.selectable?'disabled':'')+'>';
@@ -168,7 +169,7 @@ function renderPreviewRowsOnly() {
     const nameCell=rich
       ? '<div class="name-cell rich-cell">'+icon(iconName,16)+'<div class="item-main"><div class="item-title-row"><span class="item-title clip" title="'+display(item.title)+'">'+
         display(item.title)+'</span>'+lineagePill(item)+'</div><div class="item-sub clip" title="'+display(item.subtitle||'')+'">'+display(item.subtitle||'')+'</div></div></div>'
-      : '<div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+lineagePill(item)+'</div>';
+      : '<div class="name-cell">'+icon(iconName,16)+locationText(item.path)+lineagePill(item)+'</div>';
     const sizeText=unknown?'—':item.kind==='link'?'0 B':bytes(item.size);
     return '<tr class="'+rowCls+(rich?' rich-row':'')+'" data-item-row="'+i+'"><td class="center">'+check+'</td>'+
       '<td>'+nameCell+'</td>'+
@@ -176,55 +177,37 @@ function renderPreviewRowsOnly() {
       '</td><td class="num">'+sizeText+'</td><td data-action="'+i+'">'+itemDisposition(item)+'</td></tr>';
   }).join('');
   $('#no-files').hidden=Boolean(shown.length);
+  $('#no-files').textContent=r.items.length?'没有符合筛选条件的项目。':
+    ui.preview.afterUninstall&&!r.notice?(bundleOnly(ui.preview.app)?'已移入废纸篓，用户数据及共享组件已保留。':'未发现可识别的残留。'):'没有可预览的文件。';
   refreshSelection();
 }
 function renderPreview() {
-  const {app,result:r,selected,afterUninstall,skipBackupForCaches,focusedItemId}=ui.preview;
+  const {app,result:r,afterUninstall,skipBackupForCaches}=ui.preview;
   const only=r.backupOnly;
   const inApp=Boolean(r.inApp);
   const cleanup=Boolean(r.planId&&!only);
-  const shown=visibleItems();
-  const files=r.items.filter(i=>i.backup);
-  const total=files.reduce((n,i)=>n+i.fileCount,0);
-  const size=files.reduce((n,i)=>n+i.size,0);
-  $('#preview-title').textContent=(only?'备份预览':inApp?'应用内清理':afterUninstall?'卸载后预览':'残留预览')+'  ·  '+productName(app);
-  $('#preview-subtitle').innerHTML=appIcon(app,20)+clipped(fullName(app),'bold')+
-    '<span class="secondary-text">'+display(app.installType)+'</span>'+
+  const title=only?'备份会话':inApp?(cleanup?'应用内清理':'应用数据 · 只读'):afterUninstall?'卸载后检查':'残留预览';
+  $('#preview-title').textContent=title+'  ·  '+productName(app);
+  $('#preview-title').title=fullName(app);
+  $('#preview-subtitle').innerHTML=
     (afterUninstall?'<span class="ok">'+icon('check',16)+'已卸载</span>':'')+
-    '<span class="spacer"></span><span>'+(only&&r.planId?'将备份 '+count(total)+' 个文件，合计 '+bytes(size):'共 '+count(r.items.length)+' 项')+'</span>';
+    '<span>'+count(r.items.length)+' 项</span>';
   $('#preview-info').hidden=!r.notice;
   $('#preview-info').textContent=r.notice || '';
   renderPreviewFilters();
   $('#files-col-main').textContent=inApp?'项目':'文件路径';
   $('#select-all').hidden=!cleanup;
   $('#select-all').disabled=!cleanup;
-  $('#file-rows').innerHTML=shown.map((item)=>{
-    const i=r.items.indexOf(item);
-    const muted=!item.backup;
-    const check=only?(item.backup?icon('check',16):''):'<input aria-label="选择'+display(item.owner)+'" type="checkbox" data-item="'+
-      i+'" '+(selected.has(item.id)?'checked ':'')+(!item.selectable?'disabled':'')+'>';
-    const unknown=item.kind!=='file'&&!item.backup;
-    const rowCls=(muted?'readonly':'')+(focusedItemId===item.id?' row-focused':'');
-    const rich=inApp&&item.title;
-    const iconName=item.kind==='link'||item.lineageTag==='symlink'?'link':item.kind==='file'?'file':'folder';
-    const nameCell=rich
-      ? '<div class="name-cell rich-cell">'+icon(iconName,16)+'<div class="item-main"><div class="item-title-row"><span class="item-title clip" title="'+display(item.title)+'">'+
-        display(item.title)+'</span>'+lineagePill(item)+'</div><div class="item-sub clip" title="'+display(item.subtitle||'')+'">'+display(item.subtitle||'')+'</div></div></div>'
-      : '<div class="name-cell">'+icon(item.kind==='file'?'file':'folder',16)+locationText(item.path)+lineagePill(item)+'</div>';
-    const sizeText=unknown?'—':item.kind==='link'?'0 B':bytes(item.size);
-    return '<tr class="'+rowCls+(rich?' rich-row':'')+'" data-item-row="'+i+'"><td class="center">'+check+'</td>'+
-      '<td>'+nameCell+'</td>'+
-      '<td>'+display(item.kind==='link'?'目录链接':item.owner)+'</td><td class="num">'+(unknown?'—':count(item.fileCount))+
-      '</td><td class="num">'+sizeText+'</td><td data-action="'+i+'">'+itemDisposition(item)+'</td></tr>';
-  }).join('');
-  $('#no-files').hidden=Boolean(shown.length);
+  renderPreviewRowsOnly();
   $('#archive').hidden=!r.planId;
   $('#archive').innerHTML=r.planId ?
-    '<div class="archive-line"><span>备份文件</span>'+icon('backup',16)+clipped(r.zipName,'bold select')+'</div>'+
-    '<div class="archive-line"><span>保存位置</span>'+icon('folder',16)+locationText(r.backupDir)+'</div>'+
-    '<p class="note">ZIP 未加密，可能包含敏感信息。'+
-    (only?'只复制上方标明“备份”的文件，不会卸载软件或删除原文件。':inApp?'会话、技能与配置默认先归档校验再清理；可随时在“备份记录”恢复。':'取消勾选的项目仍会备份，但不会清理。链接和凭据不会处理。')+'</p>'+
-    (inApp?'<label class="inapp-cache-opt"><input type="checkbox" id="opt-skip-cache-backup" '+(skipBackupForCaches?'checked ':'')+'>缓存/运行时跳过归档（仅加速释放大缓存，会话与技能仍强制先归档）</label>':'')
+    '<div class="archive-line">'+icon('backup',16)+'<span>备份至</span>'+locationText(r.backupDir)+
+    clipped(r.zipName,'archive-name select')+'</div>'+
+    '<div class="archive-options"><span class="note">ZIP 未加密。'+
+    (only?'仅复制文件，不删除原件。':inApp?'默认先备份，校验后清理。':'未勾选的可清理文件也会备份，但保留原件。')+'</span>'+
+    (inApp&&r.items.some(i=>i.selectable&&['cache','runtime'].includes(i.category))?
+      '<label class="inapp-cache-opt"><input type="checkbox" id="opt-skip-cache-backup" '+(skipBackupForCaches?'checked ':'')+'>缓存和运行时不备份</label>':'')+
+    '</div>'
     :'';
   if (inApp && $('#opt-skip-cache-backup')) {
     $('#opt-skip-cache-backup').onchange=e=>{
@@ -236,7 +219,6 @@ function renderPreview() {
   $('#commit').hidden=!r.planId;
   $('#commit').className=only?'primary':'danger';
   $('#cancel-preview').textContent=r.planId?'取消':'返回列表';
-  refreshSelection();
 }
 
 function refreshSelection() {
@@ -244,6 +226,7 @@ function refreshSelection() {
   const shown=visibleItems();
   const box=$('#select-all');
   const removable=shown.filter(item=>item.selectable);
+  box.disabled=!removable.length;
   box.checked=Boolean(removable.length && removable.every(item=>selected.has(item.id)));
   box.indeterminate=removable.some(item=>selected.has(item.id)) && !box.checked;
   for (const input of $$('#file-rows input')) {
@@ -258,10 +241,10 @@ function refreshSelection() {
   const exportBtn=$('#export-md');
   if (exportBtn) {
     exportBtn.hidden=!(r.inApp && r.planId && selectedSessions.length);
-    exportBtn.textContent='导出 '+selectedSessions.length+' 条会话为 Markdown…';
+    exportBtn.textContent='导出 Markdown ('+selectedSessions.length+')';
   }
-  const allDirectCaches=Boolean(r.inApp && skipBackupForCaches && chosen.length && chosen.every(i=>i.category==='cache'||i.category==='runtime'));
-  $('#commit').textContent=r.backupOnly?'只备份':allDirectCaches?'清理 '+selected.size+' 项缓存':'备份并清理 '+selected.size+' 项';
+  const direct=skipBackupForCaches&&r.inApp?chosen.filter(i=>['cache','runtime'].includes(i.category)).length:0;
+  $('#commit').textContent=r.backupOnly?'只备份':(direct?'清理 ':'备份并清理 ')+selected.size+' 项';
   const focused=focusedItemId ? r.items.find(i=>i.id===focusedItemId) : null;
   let note='';
   if (focused?.lineageDetail) {
@@ -275,11 +258,15 @@ function refreshSelection() {
   } else if (r.planId) {
     const size=chosen.reduce((n,i)=>n+i.size,0);
     const files=chosen.reduce((n,i)=>n+i.fileCount,0);
-    note=allDirectCaches
-      ? '<b>已选 '+count(files)+' 个缓存/运行时文件 · '+bytes(size)+'</b>　已开启快速模式，直接安全清理，不写入归档 ZIP。'
-      : '<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　先备份所选文件，校验通过后再清理。';
+    note='<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　先备份所选文件，校验通过后再清理。';
   } else {
     note='此预览不会修改文件。';
+  }
+  const hidden=chosen.length-shown.filter(i=>selected.has(i.id)).length;
+  if (hidden||direct) {
+    note='<b>已选 '+count(chosen.length)+' 项 · '+bytes(chosen.reduce((n,i)=>n+i.size,0))+'</b>'+
+      (hidden?'　含 '+count(hidden)+' 项筛选外的选择':'')+
+      (direct?'　<span class="error">'+count(direct)+' 项将直接清理，不备份</span>':'');
   }
   $('#preview-notes').innerHTML=note;
 }
@@ -334,7 +321,7 @@ function finish(result) {
   const retained = result.retainedFiles || [];
   const only=preview.backupOnly;
   const inApp=Boolean(preview.inApp);
-  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'部分清理完成，其余文件已保留':'清理已完成';
+  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'部分清理完成，仍有保留项':'清理已完成';
   const body=$('#finish-detail');
   const filename=result.backup?.zipName;
   $('#finish-title').textContent=productName(app)+'  ·  '+(only?'会话备份':inApp?'应用内清理':'卸载后清理');
@@ -351,7 +338,7 @@ function finish(result) {
         ' 个文件均已逐一校验</dd></dl>';
     }
     if (retained.length) {
-      summary+='<details open><summary>'+count(retained.length)+' 个文件已变化或被占用，未清理</summary><div class="retained select">'+
+      summary+='<details open><summary>'+count(retained.length)+' 个文件或目录未移除，请检查权限和占用</summary><div class="retained select">'+
         retained.map(path=>'<div>'+display(path)+'</div>').join('')+'</div></details>';
     }
     if (result.backup) {
@@ -438,9 +425,9 @@ async function openGlobalCachePreview() {
 async function openOrphanPreview(profile, name) {
   if (ui.busy) return;
   try {
-    const result=await work('正在扫描孤儿残留 · '+name+'…','尚未写入或删除任何文件。',()=>
+    const result=await work('正在扫描卸载残留 · '+name+'…','尚未写入或删除任何文件。',()=>
       invoke('scan_orphan_profile',{profile}));
-    const app={id:'orphan|'+profile,name:name+'（已卸载残留）',installType:'孤儿残留',kind:'app',aiProfile:profile};
+    const app={id:'orphan|'+profile,name:name+'（已卸载残留）',installType:'卸载残留',kind:'app',aiProfile:profile};
     const selected=new Set(result.items.filter(item=>item.selectable&&item.defaultSelected).map(item=>item.id));
     ui.preview={app,result,selected,afterUninstall:true,orphanProfile:profile,catFilter:'all',originOnly:false,searchQuery:'',sortBySize:false,
       skipBackupForCaches:false,focusedItemId:null};
@@ -449,14 +436,14 @@ async function openOrphanPreview(profile, name) {
     $('#cancel-preview').focus();
     $('.file-list').scrollTop=0;
   } catch (error) {
-    showError('无法扫描孤儿残留',error);
+    showError('无法扫描卸载残留',error);
   }
 }
 async function showAudit(initialTab='apps') {
   if (ui.busy || ui.loading || ui.view!=='list') return;
   let report;
   try {
-    report=await work('正在执行全机 AI 生态体检…','并行盘点已安装 AI 应用的缓存、会话、拷贝微签及已卸载孤儿残留（只读）。',()=>
+    report=await work('正在执行全机 AI 生态体检…','并行盘点已安装 AI 应用的缓存、会话、拷贝标记及卸载残留（只读）。',()=>
       invoke('audit_ecosystem'));
   } catch (error) {
     showError('AI 生态体检未完成',error);
@@ -472,8 +459,8 @@ async function showAudit(initialTab='apps') {
     const kpis='<div class="audit-kpis">'+
       '<div class="audit-kpi accent"><span class="audit-kpi-val">'+bytes(report.totalCacheBytes)+'</span><span class="audit-kpi-lbl">可释放安全缓存（'+count(report.totalCacheItems)+' 项）</span></div>'+
       '<div class="audit-kpi"><span class="audit-kpi-val">'+bytes(report.totalSessionBytes)+'</span><span class="audit-kpi-lbl">历史会话占用（'+count(report.totalSessionItems)+' 项）</span></div>'+
-      '<div class="audit-kpi '+(report.orphanCount?'warn':'')+'"><span class="audit-kpi-val">'+count(report.orphanCount)+' 款</span><span class="audit-kpi-lbl">已卸载孤儿残留（'+bytes(report.totalOrphanBytes)+'）</span></div>'+
-      '<div class="audit-kpi"><span class="audit-kpi-val">'+count(report.totalLineageItems)+' 项</span><span class="audit-kpi-lbl">拷贝 / 软链 / 残留微签</span></div>'+
+      '<div class="audit-kpi '+(report.orphanCount?'warn':'')+'"><span class="audit-kpi-val">'+count(report.orphanCount)+' 款</span><span class="audit-kpi-lbl">卸载残留（'+bytes(report.totalOrphanBytes)+'）</span></div>'+
+      '<div class="audit-kpi"><span class="audit-kpi-val">'+count(report.totalLineageItems)+' 项</span><span class="audit-kpi-lbl">副本与链接标记</span></div>'+
       '</div>';
     const appRows=report.apps.length
       ? report.apps.map(row=>
@@ -485,17 +472,17 @@ async function showAudit(initialTab='apps') {
         ).join('')
       : '<tr><td colspan="5" class="note">暂未检测到已安装的 AI 应用。</td></tr>';
     const orphanSection=report.orphans.length
-      ? '<h4>已卸载应用的孤儿残留</h4><div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:70px">残留项</th><th class="num" style="width:92px">大小</th><th style="width:84px"></th></tr></thead><tbody>'+
+      ? '<h4>卸载残留</h4><div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:70px">残留项</th><th class="num" style="width:92px">大小</th><th style="width:84px"></th></tr></thead><tbody>'+
         report.orphans.map(o=>
           '<tr><td><b>'+display(o.name)+'</b><div class="item-sub clip" title="'+display((o.samplePaths||[]).join('\n'))+'">'+display((o.samplePaths||[])[0]||'')+'</div></td>'+
           '<td class="num">'+count(o.itemCount)+'</td><td class="num">'+bytes(o.totalBytes)+'</td>'+
           '<td class="center"><button type="button" class="audit-act" data-audit-orphan="'+esc(o.profile)+'" data-audit-name="'+esc(o.name)+'">扫描…</button></td></tr>'
         ).join('')+'</tbody></table></div>'
-      : '<p class="note">未发现已知已卸载 AI 应用的孤儿残留目录。</p>';
+      : '<p class="note">未发现已卸载 AI 应用的残留。</p>';
     return kpis+
       '<p class="note">共并行扫描 '+count(report.scannedApps)+' 款已安装 AI 应用（耗时 '+report.durationMs+' ms），仅只读体检，尚未修改任何文件。</p>'+
       '<h4>已安装 AI 应用占用分布</h4>'+
-      '<div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:92px">安全缓存</th><th class="num" style="width:92px">历史会话</th><th class="num" style="width:76px">微签</th><th style="width:76px"></th></tr></thead><tbody>'+appRows+'</tbody></table></div>'+
+      '<div class="table-wrap audit-table"><table><thead><tr><th>应用</th><th class="num" style="width:92px">安全缓存</th><th class="num" style="width:92px">历史会话</th><th class="num" style="width:76px">标记</th><th style="width:76px"></th></tr></thead><tbody>'+appRows+'</tbody></table></div>'+
       orphanSection;
   }
 
@@ -567,7 +554,12 @@ async function showAudit(initialTab='apps') {
           const appId=btn.dataset.auditApp;
           const app=ui.apps.find(a=>a.id===appId);
           popup.close();
-          if (app) { ui.selected=app.id; renderList(); showPreview(app,false); }
+          if (app) {
+            if (!ui.visible.some(a=>a.id===app.id)) { ui.filter='all'; search.value=''; }
+            ui.selected=app.id;
+            renderList();
+            showPreview(app,false);
+          }
         };
       }
       for (const btn of $$('[data-audit-orphan]',body)) {
@@ -649,8 +641,8 @@ async function showAudit(initialTab='apps') {
 
   showDialog('全机 AI 生态体检',
     '<div class="preview-filters audit-tabs" role="tablist" aria-label="体检维度">'+
-    '<button type="button" data-audit-tab="apps" aria-pressed="true">应用与孤儿 ('+count(report.scannedApps)+')</button>'+
-    '<button type="button" data-audit-tab="models" aria-pressed="false">本地大模型权重</button>'+
+    '<button type="button" data-audit-tab="apps" aria-pressed="true">应用与残留 ('+count(report.scannedApps)+')</button>'+
+    '<button type="button" data-audit-tab="models" aria-pressed="false">本地模型</button>'+
     '<button type="button" data-audit-tab="shared" aria-pressed="false">Skills / MCP / Hooks</button>'+
     '</div>'+
     '<div id="audit-tab-body"></div>'+settingMessage(),
@@ -788,7 +780,10 @@ function confirmRestore(item,dir,sourceId) {
   let target=null;
   let inPlace=false;
   let currentFilter='';
-  let matchedCount=item.files;
+  let matchedCount=0;
+  let revision=0;
+  let pending=Promise.resolve();
+  let leaving=false;
   let loadTimer=0;
   const canInPlace=(item.schema||1)===2;
 
@@ -813,20 +808,25 @@ function confirmRestore(item,dir,sourceId) {
     settingMessage(),
     '<button id="restore-cancel">返回</button><span class="spacer"></span><button class="primary" id="restore-confirm">恢复副本</button>','#restore-filter','history');
 
+  const filter=$('#restore-filter');
+  const active=()=>!leaving && filter.isConnected && popup.open;
   function syncConfirmButton() {
     const btn=$('#restore-confirm');
     if (!btn) return;
     btn.textContent=inPlace?'执行原位恢复':'恢复副本';
-    btn.disabled=matchedCount===0 || (inPlace && !$('#restore-inplace-ack')?.checked);
+    btn.disabled=leaving || matchedCount===0 || (inPlace && !$('#restore-inplace-ack')?.checked);
   }
 
-  async function refreshEntries(query) {
-    currentFilter=(query||'').trim();
+  async function refreshEntries(id,query) {
+    if (!active() || id!==revision) return;
     const stat=$('#restore-match-stat');
     const tbody=$('#restore-entry-rows');
     if (!stat || !tbody) return;
     try {
-      const data=await invoke('list_backup_entries',{name:item.name,token:item.token,sourceId,filter:currentFilter||null});
+      const data=await invoke('list_backup_entries',{name:item.name,token:item.token,sourceId,filter:query||null});
+      if (!active() || id!==revision) return;
+      currentFilter=query;
+      $('#form-error').hidden=true;
       matchedCount=data.matched;
       stat.textContent=currentFilter
         ? '匹配 '+count(data.matched)+' / '+count(data.total)+' 项 · '+bytes(data.matchedBytes)
@@ -843,19 +843,28 @@ function confirmRestore(item,dir,sourceId) {
       }
       syncConfirmButton();
     } catch (error) {
+      if (!active() || id!==revision) return;
       matchedCount=0;
       stat.textContent='读取失败';
       inlineError(error);
       syncConfirmButton();
     }
   }
-  refreshEntries('');
-
-  $('#restore-filter').oninput=event=>{
+  function scheduleEntries(delay) {
     clearTimeout(loadTimer);
-    const val=event.target.value;
-    loadTimer=setTimeout(()=>refreshEntries(val),160);
-  };
+    const id=++revision;
+    const text=filter.value.trim();
+    matchedCount=0;
+    $('#restore-match-stat').textContent='正在核对…';
+    $('#restore-entry-rows').replaceChildren();
+    $('#restore-inplace-ack').checked=false;
+    syncConfirmButton();
+    const load=()=>{pending=pending.then(()=>refreshEntries(id,text));};
+    if (delay) loadTimer=setTimeout(load,delay);
+    else load();
+  }
+  scheduleEntries(0);
+  filter.oninput=()=>scheduleEntries(160);
   for (const radio of $$('input[name="restore-mode"]')) {
     radio.onchange=()=>{
       inPlace=radio.value==='inplace';
@@ -875,8 +884,20 @@ function confirmRestore(item,dir,sourceId) {
       $('#restore-path').textContent=choice.path;
     }
   };
-  $('#restore-cancel').onclick=()=>showHistory(item.name,sourceId);
+  $('#restore-cancel').onclick=async()=>{
+    if (!active()) return;
+    leaving=true;
+    ++revision;
+    clearTimeout(loadTimer);
+    filter.disabled=true;
+    $('#restore-cancel').disabled=true;
+    $('#restore-choose').disabled=true;
+    syncConfirmButton();
+    await pending;
+    if (filter.isConnected && popup.open) await showHistory(item.name,sourceId);
+  };
   $('#restore-confirm').onclick=async ()=>{
+    if (!active() || !matchedCount || currentFilter!==filter.value.trim() || $('#restore-confirm').disabled) return;
     $('#form-error').hidden=true;
     try {
       const hasCustom=inPlace || Boolean(currentFilter);

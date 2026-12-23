@@ -51,6 +51,35 @@ use workflow::{Preview, Purpose};
 
 const BUSY: &str = "正在处理上一项操作，请完成后重试。";
 
+#[cfg(windows)]
+pub fn uninstall_managed_cli(app: &AppEntry) -> Result<(), String> {
+    let _lock = operation_lock()?;
+    if matches!(&app.install, Install::Npm { .. }) {
+        let inventory = registry::list_installed(&rules::Catalog::baseline());
+        let current = workflow::confirm(&inventory, &app.id, &app.action_token)?;
+        let Install::Npm {
+            node,
+            cli,
+            prefix,
+            package,
+        } = &current.install
+        else {
+            return Err("安装来源已变化。".into());
+        };
+        if !inventory.complete || !current.can_uninstall {
+            return Err("无法确认 npm 安装范围。".into());
+        }
+        npm::uninstall(node, cli, prefix, package)?;
+    } else {
+        cli::managers::remove(app)?;
+    }
+    let after = registry::list_installed(&rules::Catalog::baseline());
+    if !after.complete || after.apps.iter().any(|a| a.id == app.id) {
+        return Err("未确认该管理器中的安装已经移除。".into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Session {
     preview: Option<Preview>,
@@ -100,25 +129,51 @@ impl Backend {
 
     // OS releases the lock if a second instance crashes. An old lock file is harmless.
     fn writer(&self) -> Result<File, String> {
-        let dir = config::app_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("无法访问设置目录。{e}"))?;
-        let mut opts = OpenOptions::new();
-        opts.create(true).truncate(false).write(true);
-        #[cfg(windows)]
-        opts.share_mode(0);
-        let file = opts
-            .open(dir.join("operation.lock"))
-            .map_err(|e| format!("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。{e}"))?;
-        #[cfg(unix)]
-        {
-            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-            if rc != 0 {
-                return Err("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。".into());
-            }
-        }
-        Ok(file)
+        operation_lock()
     }
+}
 
+// Share one process lock between the desktop and CLI before touching a bundle.
+pub fn operation_lock() -> Result<File, String> {
+    let dir = config::app_dir();
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let home = util::home_dir();
+        if home == Path::new("/")
+            || home.metadata().map(|m| m.uid()).ok() != Some(unsafe { libc::getuid() })
+            || dir
+                .ancestors()
+                .any(|p| p.exists() && p.canonicalize().as_deref().ok() != Some(p))
+        {
+            return Err("无法确认当前账户的本机操作目录。".into());
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法访问设置目录。{e}"))?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600);
+    }
+    #[cfg(windows)]
+    opts.share_mode(0);
+    let file = opts
+        .open(dir.join("operation.lock"))
+        .map_err(|e| format!("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。{e}"))?;
+    #[cfg(unix)]
+    {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            return Err("无法独占操作，请关闭其他正在操作的 AI Cleaner 窗口后重试。".into());
+        }
+    }
+    Ok(file)
+}
+
+impl Backend {
     fn catalog(&self) -> rules::Catalog {
         self.updates
             .as_ref()
@@ -431,6 +486,38 @@ fn discard_preview(plan_id: u64, state: State<'_, Arc<Backend>>) -> Result<(), S
 }
 
 #[tauri::command(async)]
+fn one_click_uninstall(
+    app_id: String,
+    action_token: String,
+    preview_token: Option<String>,
+    window: tauri::Window,
+    state: State<'_, Arc<Backend>>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app_id, action_token, preview_token, window, state);
+        Err("当前系统使用原生卸载流程。".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut session = state.begin()?;
+        let inventory = state.inventory();
+        let app = workflow::confirm(&inventory, &app_id, &action_token)?;
+        if let Some(token) = preview_token {
+            session.preview = None;
+            session.in_app_preview = None;
+            let receipt = macos::oneclick::execute(&app, &token, &mut state.transfer(window))?;
+            session.restored = Some(receipt.quarantine.clone());
+            session.removed.insert(app.id.clone(), app);
+            serde_json::to_value(receipt).map_err(|e| e.to_string())
+        } else {
+            serde_json::to_value(macos::oneclick::inspect(&app, &inventory)?)
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+#[tauri::command(async)]
 #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(unreachable_code))]
 fn run_uninstall(
     app_id: String,
@@ -463,6 +550,11 @@ fn run_uninstall(
             package,
         } => {
             npm::uninstall(node, cli, prefix, package)?;
+            0
+        }
+        #[cfg(windows)]
+        Install::Managed { .. } => {
+            cli::managers::remove(&app)?;
             0
         }
         #[cfg(windows)]
@@ -515,9 +607,20 @@ fn clean_items(
 ) -> Result<CleanResult, String> {
     let mut session = state.begin()?;
     let _writer = state.writer()?;
-    let plan = Preview::take(&mut session.preview, request.plan_id, Purpose::Cleanup)?;
+    // Only an explicitly scanned offline profile may clean up an application
+    // that was absent before this session. Never take that flag from JS.
+    let orphan = session
+        .preview
+        .as_ref()
+        .is_some_and(Preview::is_orphan_cleanup);
+    let purpose = if orphan {
+        Purpose::OrphanCleanup
+    } else {
+        Purpose::Cleanup
+    };
+    let plan = Preview::take(&mut session.preview, request.plan_id, purpose)?;
     let selected = plan.check_selection(&request.item_ids)?;
-    if !session.removed.contains_key(&plan.app_id)
+    if (!orphan && !session.removed.contains_key(&plan.app_id))
         || !workflow::can_clean(&state.inventory(), &plan.app_id, &plan.profile)
     {
         return Err("无法确认卸载状态或发现共享数据。原文件已保留，请重新扫描。".into());
@@ -642,8 +745,9 @@ fn list_backups(
     source_id: Option<u64>,
     state: State<'_, Arc<Backend>>,
 ) -> Result<clean::history::History, String> {
-    let session = state.begin()?;
-    let source = session.folders.source(source_id)?;
+    // Authorized owns the open folder guard. Reading a ZIP must not keep the
+    // UI session mutex locked against Back, Close, or the next filter.
+    let source = state.begin()?.folders.source(source_id)?;
     clean::history::list(&source.path).map_err(|e| format!("无法读取备份目录。{e}"))
 }
 
@@ -698,8 +802,7 @@ fn list_backup_entries(
     filter: Option<String>,
     state: State<'_, Arc<Backend>>,
 ) -> Result<clean::history::ArchiveContents, String> {
-    let session = state.begin()?;
-    let source = session.folders.source(source_id)?;
+    let source = state.begin()?.folders.source(source_id)?;
     clean::history::list_entries(&source.path, &name, &token, filter.as_deref())
         .map_err(|e| format!("无法读取备份清单。{e}"))
 }
@@ -963,6 +1066,7 @@ pub fn run() {
             clean_dangling_symlinks,
             deduplicate_skill_copy,
             discard_preview,
+            one_click_uninstall,
             run_uninstall,
             clean_items,
             choose_backup_folder,

@@ -11,6 +11,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 mod antigravity;
+pub(crate) mod managers;
 mod node_packages;
 mod opencode;
 
@@ -91,6 +92,9 @@ fn local_path(path: &Path) -> bool {
 }
 
 fn canonical_local(path: &Path) -> Option<PathBuf> {
+    if !local_path(path) {
+        return None;
+    }
     let path = path.canonicalize().ok()?;
     local_path(&path).then_some(path)
 }
@@ -508,9 +512,10 @@ fn scan(dirs: impl IntoIterator<Item = PathBuf>, package_apps: &[AppEntry]) -> V
 }
 
 pub fn installed(package_apps: &[AppEntry]) -> Vec<AppEntry> {
-    std::env::var_os("PATH")
-        .map(|path| scan(std::env::split_paths(&path), package_apps))
-        .unwrap_or_default()
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path)
+        .chain(std::iter::once(crate::util::home_dir().join(r".local\bin")));
+    scan(dirs, package_apps)
 }
 
 #[cfg(test)]

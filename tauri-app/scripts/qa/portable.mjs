@@ -3,7 +3,7 @@ import {join,dirname,resolve,basename} from 'node:path';
 import {readFile,readdir,mkdir,stat,rm,realpath,lstat,rmdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 
@@ -126,6 +126,8 @@ try {
   assert.equal(await js("ui.rules?.revision"),null);
   assert.ok(await js("ui.apps.some(a=>a.name==='opencode-ai'&&a.aiProfile==='opencode')&&ui.apps.some(a=>a.name==='@google/gemini-cli'&&a.aiProfile==='gemini-cli')"));
   await click('#btn-settings');
+  await until("!!$('#settings-save') && $('#dialog').open");
+  assert.ok(await js("!$('#dialog').innerText.includes('系统目录清理授权')"));
   await click('#check-rules');
   await until("!ui.busy && document.querySelector('#check-message').textContent.length>0");
   assert.match(await js("$('#check-message').textContent"),/本地规则/);
@@ -138,6 +140,7 @@ try {
   await click('#settings-cancel');
   assert.ok(await js("ui.config.scanHidden && ui.config.autoUpdateRules"));
   await click('#btn-settings');
+  await until("!!$('#settings-save') && $('#dialog').open");
   await click('#auto-update');
   await click('#settings-save');
   await until("!ui.busy&&!$('#dialog').open");
@@ -151,6 +154,7 @@ try {
   await click('#btn-scan');
   await until("ui.view==='preview'&&!ui.busy");
   assert.ok(await js("$('#commit').hidden&&ui.preview.result.items.every(row=>!row.selectable&&!row.backup)"));
+  assert.ok(await js("ui.preview.result.items.length>0 && !ui.preview.result.planId && !document.querySelector('#file-rows input:enabled')"));
   await screenshot('fixture-readonly');
   await click('#cancel-preview');
   await until("ui.view==='list'");
@@ -172,13 +176,21 @@ try {
   await until("!ui.busy&&$('#verified').textContent.includes('校验通过')");
   await screenshot('fixture-history');
   await write(join(home,'.codex/config.toml'),'keep-live-config');
-  await click('#recover');
-  assert.equal(await js("$('#restore-path').textContent"),backups);
-  assert.ok(await js("!!$('#restore-choose')"));
-  await click('#restore-cancel');
-  await until("!ui.busy&&!!$('#recover')");
+  for(let attempt=0;attempt<3;attempt++){
+    await click('#recover');
+    assert.equal(await js("$('#restore-path').textContent"),backups);
+    assert.ok(await js("!!$('#restore-choose')"));
+    await click('#restore-cancel');
+    await until("!ui.busy&&!!$('#recover')");
+  }
   assert.deepEqual(await readdir(backups),[archive]);
   await click('#recover');
+  await until("!$('#restore-confirm').disabled");
+  await cdp('Input.insertText',{text:'unmatched-qa-987654'});
+  assert.ok(await js("$('#restore-confirm').disabled"));
+  await until("$('#restore-match-stat').textContent.includes('匹配 0')");
+  await js("$('#restore-filter').value='';$('#restore-filter').dispatchEvent(new Event('input'))");
+  await until("!$('#restore-confirm').disabled");
   await screenshot('fixture-restore-confirm');
   await click('#restore-confirm');
   await until("!ui.busy&&!!$('#open-restored')");
@@ -216,7 +228,16 @@ try {
   const liveSettings='{"newer":true}';
   await write(join(home,'.claude/settings.json'),liveSettings);
   await click('#recover');
-  assert.equal(await js('document.activeElement.id'),'restore-cancel');
+  // Filtering must not submit a restore. Only an explicit confirmation
+  // writes a copy, and in-place restore must not be selected by default.
+  await until("document.activeElement.id==='restore-filter' && !$('#restore-confirm').disabled");
+  assert.equal(await js("document.querySelector('input[name=restore-mode]:checked').value"),'copy');
+  const beforeEnter=(await readdir(backups)).sort();
+  await key('Enter',13);
+  await pause(180);
+  assert.ok(await js("!ui.busy && $('#dialog').open && document.activeElement.id==='restore-filter'"));
+  assert.deepEqual((await readdir(backups)).sort(),beforeEnter);
+  assert.equal(await data(home,'.claude/settings.json'),liveSettings);
   await click('#restore-confirm');
   await until("!ui.busy&&!!$('#open-restored')");
   const claudeCopy=await js("$('#dialog dd').textContent");
@@ -244,15 +265,22 @@ try {
   await click('#done');
   await until("ui.view==='list'");
   await select('@openai/codex');
-  const large=join(home,'.codex/sessions/large.jsonl');
-  await write(large,Buffer.alloc(128*1024*1024,'a'));
+  // A single 128 MiB file bypasses compression and may finish before
+  // the progress dialog is shown. Keep the same total below the per-file
+  // store threshold so the cancel button can be exercised on fast disks.
+  const large=Array.from({length:8},(_,i)=>join(home,'.codex/sessions/large-'+i+'.jsonl'));
+  const chunk=randomBytes(16*1024*1024);
+  for (const file of large) await write(file,chunk);
   await preview();
   await click('#commit');
   await until("$('#busy').open&&!$('#stop-transfer').hidden&&ui.transfer?.phase==='backup'");
   await click('#stop-transfer');
   await until("ui.view==='done'&&!ui.busy");
   assert.match(await js("$('#finish-detail').innerText"),/操作已取消，原文件已保留/);
-  assert.equal((await stat(large)).size,128*1024*1024);
+  for (const file of large) {
+    assert.equal((await stat(file)).size,chunk.length);
+    assert.ok((await readFile(file)).equals(chunk));
+  }
   assert.equal((await readdir(backups)).filter(name=>name.endsWith('.partial')).length,0);
   assert.equal((await readdir(backups)).filter(name=>name.endsWith('.zip')).length,2);
   assert.deepEqual(app.errors,[]);

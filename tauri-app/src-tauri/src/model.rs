@@ -30,7 +30,22 @@ pub enum RegistryBranch {
 }
 
 #[derive(Clone, Serialize)]
+#[cfg(windows)]
+pub struct ManagerCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub target: PathBuf,
+    pub proof: String,
+}
+
+#[derive(Clone, Serialize)]
 pub enum Install {
+    #[cfg(windows)]
+    Managed {
+        package: String,
+        removal: Option<Box<ManagerCommand>>,
+    },
     Win32 {
         branch: RegistryBranch,
         subkey: String,

@@ -13,36 +13,31 @@
 </head>
 <body>
   <main id="view-list">
-    <div class="toolbar" role="toolbar" aria-label="软件操作">
-      <button id="btn-uninstall" disabled><span data-icon="remove"></span>卸载…</button>
-      <button id="btn-scan" disabled title="查看并按需清理应用内缓存、运行时、会话与拷贝副本"><span data-icon="scan"></span>应用内清理…</button>
-      <span class="divider"></span>
-      <button id="btn-backup" disabled><span data-icon="backup"></span>备份会话…</button>
-      <button id="btn-history"><span data-icon="history"></span>备份记录</button>
-      <button id="btn-audit" title="一键体检全机 AI 生态缓存、会话与孤儿残留"><span data-icon="scan"></span>AI 体检</button>
-      <span class="spacer"></span>
-      <label class="search">
+    <div class="toolbar inventory-bar">
+      <div class="filters" role="group" aria-label="筛选软件">
+        <button data-tab="all" aria-pressed="true">全部 <span id="tab-all"></span></button>
+        <button data-tab="ai" aria-pressed="false">AI 应用 <span id="tab-ai"></span></button>
+        <button data-tab="backup" aria-pressed="false" title="支持会话备份的安装实例">可备份 <span id="tab-backup"></span></button>
+      </div>
+      <div class="search" role="search">
         <span data-icon="search"></span>
-        <input type="text" id="search" aria-label="搜索软件、包名或发布者" autocomplete="off" autofocus spellcheck="false" placeholder="搜索软件、包名或发布者">
-        <span class="hint">Ctrl+F</span>
+        <input type="text" id="search" aria-label="搜索名称、发布者或标识" autocomplete="off" autofocus spellcheck="false" placeholder="搜索名称、发布者或标识">
+        <span class="hint" aria-hidden="true">Ctrl+F</span>
         <button id="clear" hidden title="清空搜索 (Esc)" aria-label="清空搜索"><span data-icon="close"></span></button>
-      </label>
-      <button id="btn-refresh" title="刷新软件列表 (F5)"><span data-icon="refresh"></span>刷新</button>
-      <span class="divider"></span>
-      <button id="btn-settings" title="设置"><span data-icon="settings"></span>设置</button>
-      <button id="btn-help" aria-label="使用帮助与关于" title="使用帮助与关于 (F1)"><span data-icon="help"></span></button>
-    </div>
-    <div class="filters" role="group" aria-label="筛选软件">
-      <button data-tab="all" aria-pressed="true">全部软件 <span id="tab-all"></span></button>
-      <button data-tab="ai" aria-pressed="false">AI 应用 <span id="tab-ai"></span></button>
-      <button data-tab="backup" aria-pressed="false" title="显示支持会话和配置备份的安装实例">支持备份 <span id="tab-backup"></span></button>
-      <span class="spacer"></span>
-      <span id="inventory-status" role="status">正在读取桌面软件…</span>
+      </div>
+      <div class="tools" role="group" aria-label="工具">
+        <button id="btn-audit" title="检查 AI 应用、模型和共享文件"><span data-icon="scan"></span>AI 体检</button>
+        <button id="btn-history" title="查看、校验或恢复备份"><span data-icon="history"></span>备份记录</button>
+        <span class="divider"></span>
+        <button id="btn-refresh" title="刷新软件列表 (F5)" aria-label="刷新软件列表"><span data-icon="refresh"></span></button>
+        <button id="btn-settings" title="设置" aria-label="设置"><span data-icon="settings"></span></button>
+        <button id="btn-help" title="使用帮助 (F1)" aria-label="使用帮助与关于"><span data-icon="help"></span></button>
+      </div>
     </div>
     <div id="warning" role="alert" hidden></div>
     <div class="table-wrap" id="scroll-list" tabindex="0" aria-label="软件列表，使用上下键选择，Enter 查看操作">
       <table id="software" role="grid" aria-label="已安装的软件">
-        <colgroup><col><col style="width:20%"><col class="version"><col class="source"><col class="size"><col class="date"></colgroup>
+        <colgroup><col><col class="publisher"><col class="version"><col class="source"><col class="size"><col class="date"></colgroup>
         <thead id="list-head">
           <tr>
             <th scope="col"><button data-sort="name">名称</button></th>
@@ -57,9 +52,18 @@
       </table>
       <div class="empty" id="empty" hidden></div>
     </div>
-    <section id="pane" aria-label="软件详情"></section>
+    <section id="pane" aria-label="所选软件" hidden>
+      <div id="pane-icon"></div>
+      <div class="details" id="selection-summary"></div>
+      <div class="action-line">
+        <button id="btn-backup" hidden disabled><span data-icon="backup"></span>备份会话</button>
+        <button id="btn-scan" disabled title="查看应用数据，扫描不会删除文件"><span data-icon="scan"></span><span id="scan-label">查看数据</span></button>
+        <button id="btn-uninstall" class="primary" disabled title="查看卸载范围并确认 (Delete)"><span data-icon="remove"></span>卸载…</button>
+      </div>
+    </section>
     <div class="status">
       <span id="st-count"></span>
+      <span id="inventory-status" role="status"></span>
       <span id="st-sel"></span>
       <span class="spacer"></span>
       <button id="st-rules" title="查看识别规则和更新设置">内置规则</button>
@@ -71,13 +75,13 @@
       <button id="go-back"><span data-icon="back"></span>软件列表</button>
       <span class="divider"></span>
       <h1 id="preview-title"></h1>
+      <span id="preview-subtitle"></span>
       <span class="spacer"></span>
       <button id="rescan"><span data-icon="refresh"></span>重新扫描</button>
     </div>
-    <div id="preview-subtitle"></div>
     <div id="preview-info" role="status" hidden></div>
     <div id="preview-filters" class="preview-filters" role="group" aria-label="按资产类型筛选" hidden></div>
-    <div class="table-wrap file-list">
+    <div class="table-wrap file-list" tabindex="0" aria-label="文件列表">
       <table id="files" aria-label="会话、配置与其他文件">
         <colgroup><col class="check"><col><col style="width:12%"><col class="count"><col class="size"><col class="disposition"></colgroup>
         <thead>

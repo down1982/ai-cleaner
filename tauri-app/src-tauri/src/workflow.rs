@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 pub enum Purpose {
     Backup,
     Cleanup,
+    OrphanCleanup,
     InAppCleanup,
 }
 
@@ -73,7 +74,7 @@ impl InAppPreview {
                 .iter()
                 .find(|entry| entry.id == *req_id)
                 .ok_or("所选清理项已失效，请重新扫描。")?;
-            if !item.selectable {
+            if !item.selectable || !item.backup {
                 return Err("包含受保护的只读项目，已拒绝清理。".into());
             }
             chosen.push(item.clone());
@@ -164,6 +165,10 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub fn is_orphan_cleanup(&self) -> bool {
+        self.purpose == Purpose::OrphanCleanup
+    }
+
     pub fn id(&self) -> u64 {
         self.plan.id
     }
@@ -282,7 +287,7 @@ pub fn scan_orphan(
     if !result.items.iter().any(|i| i.selectable) {
         return Ok((result, None));
     }
-    let preview = capture(app, id, profile, &mut result, Purpose::Cleanup)?;
+    let preview = capture(app, id, profile, &mut result, Purpose::OrphanCleanup)?;
     Ok((result, Some(preview)))
 }
 
@@ -313,6 +318,15 @@ pub fn scan(
         _ => None,
     };
     let profile = app.data_profile.as_deref().or(mac_bundle);
+    // Installing another global package may recreate a launcher at the same
+    // path. A package removal never grants access to the shared user profile.
+    #[cfg(windows)]
+    if matches!(app.install, Install::Managed { .. }) {
+        let mut result = leftovers::scan(app, &cfg, false);
+        result.notice =
+            Some("包管理器仅移除所选安装。共用配置、会话和缓存保留，当前仅供查看。".into());
+        return Ok((result, None));
+    }
     let allowed = installed.is_none()
         && config.is_ok()
         && profile.is_some_and(|p| can_clean(inventory, app_id, p));
@@ -356,6 +370,27 @@ mod tests {
     use super::*;
     use crate::tests::{row, Fixture};
     use std::fs;
+
+    #[test]
+    fn read_only_entries_cannot_be_selected_even_by_id() {
+        let f = Fixture::new();
+        let mut protected = row(&f.path, "protected", true);
+        protected.backup = false;
+        let regular = row(&f.path, "selected", true);
+        let preview = InAppPreview::new(
+            12,
+            "sample".into(),
+            "Sample".into(),
+            "sample".into(),
+            f.path.clone(),
+            vec![protected, regular],
+        );
+        assert!(preview.select_items(&["protected".into()]).is_err());
+        assert!(preview
+            .select_items(&["selected".into(), "protected".into()])
+            .is_err());
+        assert_eq!(preview.select_items(&["selected".into()]).unwrap().len(), 1);
+    }
 
     #[test]
     fn only_a_current_confirmed_install_may_be_acted_on() {
@@ -434,6 +469,13 @@ mod tests {
             created: Instant::now(),
         });
         assert!(Preview::take(&mut active, 5, Purpose::Cleanup).is_err());
+        assert!(Preview::take(&mut active, 5, Purpose::OrphanCleanup).is_err());
+        assert!(!active.as_ref().unwrap().is_orphan_cleanup());
+        active.as_mut().unwrap().purpose = Purpose::OrphanCleanup;
+        assert!(active.as_ref().unwrap().is_orphan_cleanup());
+        assert!(Preview::take(&mut active, 5, Purpose::Cleanup).is_err());
+        assert!(Preview::take(&mut active, 5, Purpose::Backup).is_err());
+        active.as_mut().unwrap().purpose = Purpose::Backup;
         assert!(Preview::take(&mut active, 6, Purpose::Backup).is_err());
         active.as_mut().unwrap().created -= Duration::from_secs(2000);
         assert!(Preview::take(&mut active, 5, Purpose::Backup).is_err());

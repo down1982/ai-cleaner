@@ -569,7 +569,7 @@ await runCase('npm',async()=>{
   const spec=npmSpec(primary,parentVersion);
   assert.equal((await a.js('ui.apps')).filter(x=>x.aiProfile==='codex').length,1);
   await pick(a,spec);
-  await visibleControls(a,['#search','#btn-refresh','#btn-uninstall','#btn-backup','#btn-settings','#btn-help','#pane-uninstall'],'software');
+  await visibleControls(a,['#search','#btn-refresh','#btn-uninstall','#btn-backup','#btn-settings','#btn-help','#btn-scan'],'software');
   await shot(a,'software');
   if(job.version==='0.5.0'){
     await a.click('#st-version');

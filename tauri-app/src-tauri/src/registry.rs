@@ -175,7 +175,12 @@ fn registry_apps() -> (Vec<AppEntry>, bool) {
             } else {
                 (hive.scope, string_val(&key, "UninstallString"))
             };
-            if !removal_permitted(&key) || (!is_msi && win_uninstall::exe_command(&expand(&command)).is_err()) {
+            let portable = !is_msi && crate::cli::managers::winget_key(&sub);
+            let allowed = removal_permitted(&key);
+            if portable
+                || !allowed
+                || (!is_msi && win_uninstall::exe_command(&expand(&command)).is_err())
+            {
                 command.clear();
             }
             out.push(AppEntry {
@@ -189,7 +194,9 @@ fn registry_apps() -> (Vec<AppEntry>, bool) {
                     .trim_end_matches('\\')
                     .to_string(),
                 install_type: install_type.to_string(),
-                can_uninstall: !command.is_empty(),
+                // A WinGet alias is not an arbitrary Win32 command. The merge
+                // step requires separate executable evidence and an exact ID.
+                can_uninstall: !command.is_empty() || (portable && allowed),
                 uninstall_string: command,
                 icon_source: {
                     let icon = string_val(&key, "DisplayIcon");
@@ -227,6 +234,8 @@ impl Inventory {
         match install {
             Install::Win32 { .. } => self.win32_complete,
             Install::Npm { .. } => self.npm_complete,
+            #[cfg(windows)]
+            Install::Managed { .. } => self.complete,
             Install::Msix { .. } => self.msix_complete,
             Install::MacApp { .. } => self.win32_complete,
             _ => false,
@@ -318,6 +327,7 @@ impl Scan {
             }
             let (packages, npm_complete) = self.packages.join().unwrap_or_default();
             apps.extend(packages);
+            crate::cli::managers::merge(&mut apps);
             if !show_early && preview.is_some() && !apps.is_empty() && ready.is_none() {
                 publish(apps.clone());
             }

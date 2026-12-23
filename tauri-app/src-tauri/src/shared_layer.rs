@@ -202,7 +202,17 @@ fn looks_like_local_abs_path(s: &str) -> Option<String> {
         && trimmed.as_bytes()[1] == b':'
         && (trimmed.as_bytes()[2] == b'\\' || trimmed.as_bytes()[2] == b'/')
     {
-        trimmed.trim_matches(|c| c == '"' || c == '\'').to_string()
+        // Never report a Windows PATH list or a command's arguments as a missing file.
+        if trimmed.contains(';') || trimmed[2..].contains(':') {
+            return None;
+        }
+        if Path::new(trimmed).exists() || fs::symlink_metadata(trimmed).is_ok() {
+            return None;
+        }
+        trimmed
+            .split_once(" -")
+            .map_or(trimmed, |(p, _)| p.trim_end())
+            .to_string()
     } else {
         return None;
     };
@@ -551,13 +561,12 @@ mod tests {
         fs::write(&existing_spaced, b"#!/bin/sh\n").unwrap();
         fs::write(
             &hooks,
-            format!(
-                r#"{{"hooks":[{{"command":"{}/gone-app/bin/hook.sh --run"}},{{"command":"{}"}},{{"env":"{}:{}"}}]}}"#,
-                home.display(),
-                existing_spaced.display(),
-                home.display(),
-                existing_spaced.display()
-            ),
+            serde_json::to_vec(&serde_json::json!({"hooks": [
+                {"command": format!("{} --run", home.join("gone-app/bin/hook.sh").display())},
+                {"command": existing_spaced},
+                {"command": format!("{} --check", existing_spaced.display())},
+                {"env": std::env::join_paths([home.as_path(), existing_spaced.as_path()]).unwrap().to_string_lossy()}
+            ]})).unwrap(),
         )
         .unwrap();
 
@@ -566,6 +575,10 @@ mod tests {
         assert_eq!(report.duplicate_skills[0].canonical_agent, "Shared (.agents)");
         assert_eq!(report.duplicate_skills[0].duplicate_agent, "Codex");
         assert_eq!(report.dead_config_refs.len(), 1);
+        assert_eq!(
+            Path::new(&report.dead_config_refs[0].missing_path),
+            home.join("gone-app/bin/hook.sh")
+        );
 
         #[cfg(unix)]
         {

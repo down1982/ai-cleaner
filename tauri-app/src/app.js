@@ -11,14 +11,16 @@ let reloadTimer=0;
 
 function canActOn(app) {
   const active=selectedApp();
-  return Boolean(app && !ui.busy && !ui.loading && ui.view==='list' && !popup.open && active?.id===app.id &&
+  return Boolean(app && !ui.busy && !ui.loading && !ui.error && ui.view==='list' && !popup.open && active?.id===app.id &&
     active.actionToken && active.actionToken===app.actionToken);
 }
 function inTab(app) {
   return ui.filter==='all'||(ui.filter==='ai' ? app.aiProfile : app.backupProfile);
 }
 function searchKey(app) {
-  return [productName(app),app.name,app.publisher,app.installType,app.version,app.aiProfile,sourceLabel(app),
+  // A Win32 registry ID contains "Microsoft" even for unrelated software.
+  const packageId=['msix','cli','npm','pnpm','bun','yarn','scoop','winget'].includes(app.kind)||app.id.startsWith('macapp|')?app.id:'';
+  return [productName(app),app.name,packageId,app.publisher,app.installType,app.version,app.aiProfile,sourceLabel(app),
     app.kind==='msix'?'桌面 商店':'',app.kind==='cli'?'命令行':''].join(' ').normalize('NFKC').toLowerCase();
 }
 function order(a,b) {
@@ -30,13 +32,15 @@ function order(a,b) {
 }
 
 function renderStatus() {
-  const active=selectedApp();
   const loading=ui.loading;
   const partial=ui.partial.length;
-  $('#st-count').textContent=loading?'已读取 '+count(ui.apps.length)+' 个程序':'共 '+count(ui.apps.length)+' 个程序';
-  $('#st-sel').textContent=active ? '已选 1 项'+(active.sizeKb?'  ·  '+bytes(active.sizeKb*1024):'') : '未选择';
-  $('#inventory-status').textContent=loading?(!ui.apps.length?'正在读取桌面软件…':ui.apps.some(app=>app.kind==='msix')?'正在核对商店应用的卸载权限…':'正在查找商店应用和命令行工具…'):
-    ui.visible.length!==ui.apps.length ? '显示 '+count(ui.visible.length)+' 项' : '';
+  const measured=ui.visible.filter(a=>a.sizeKb>0);
+  const size=measured.reduce((sum,a)=>sum+a.sizeKb,0);
+  $('#st-count').textContent=(loading?'已读取 ':ui.visible.length===ui.apps.length?'共 ':'显示 ')+count(ui.visible.length)+' 项';
+  $('#inventory-status').textContent=loading?'正在核对安装信息…':'';
+  $('#st-sel').textContent=loading?'':size
+    ? '已知大小 '+bytes(size*1024)+(measured.length===ui.visible.length?'':' · '+count(ui.visible.length-measured.length)+' 项未知')
+    : '';
   const warning=$('#warning');
   const scope=ui.partial.map(source=>source==='MSIX'?'商店应用的安装和卸载权限':source).join('、');
   const warnings=[ui.settingsError,ui.error,partial?'未能完整核对'+scope+'。已暂停清理，按 F5 重试。':''].filter(Boolean);
@@ -53,43 +57,48 @@ function renderStatus() {
   $('#tab-ai').textContent=count(ui.apps.filter(app=>app.aiProfile).length);
   $('#tab-backup').textContent=count(ui.apps.filter(app=>app.backupProfile).length);
 }
+function bundleOnly(app) {
+  return app.id==='macapp|com.apple.garageband10' || app.id.startsWith('macapp|com.unity3d.unityeditor5.x|');
+}
+function accessNote(app) {
+  if (ui.error) return '清单未刷新，请重试';
+  if (app.kind==='msix' && ui.partial.includes('MSIX')) return '权限未核实';
+  if (ui.loading) return '正在核对安装信息';
+  if (app.id==='macapp|com.eyelocal.aicleaner') return '当前应用，不能自行卸载';
+  if (!app.canUninstall && app.id.startsWith('macapp|com.apple.')) return 'Apple 应用保护';
+  if (!app.canUninstall && managedPackage(app)) return '仅查看，未核实管理器或唯一安装位置';
+  if (!app.canUninstall) return '仅供查看，安装来源不支持卸载';
+  if (bundleOnly(app)) return '仅移入废纸篓';
+  if (app.backupProfile && ui.apps.some(a=>a.id!==app.id && a.backupProfile===app.backupProfile)) return '多个安装可能共用数据';
+  return '';
+}
 function showDetails() {
   const app=selectedApp();
   const pane=$('#pane');
-  const actionable=Boolean(app && !ui.loading && app.actionToken);
-  const backup=Boolean(actionable && app.backupProfile);
-  $('#btn-uninstall').disabled=!actionable||!app.canUninstall;
-  $('#btn-scan').disabled=!actionable;
-  $('#btn-backup').disabled=!backup;
-  $('#btn-backup').title=backup?'先查看范围，再创建 ZIP。不会卸载应用。':'在“支持备份”中选择 Codex 或 Claude Code。';
+  const actionable=Boolean(app && !ui.loading && !ui.error && app.actionToken);
+  const backup=Boolean(app?.backupProfile);
+  const limited=Boolean(app && (bundleOnly(app) || app.id.startsWith('macapp|com.apple.') || app.id==='macapp|com.eyelocal.aicleaner'));
+  $('#btn-uninstall').disabled=!actionable || !app.canUninstall;
+  $('#btn-uninstall').hidden=Boolean(app && !app.canUninstall);
+  $('#btn-uninstall').lastChild.textContent=app?.id.startsWith('macapp|')&&!limited?'一键卸载…':'卸载…';
+  $('#btn-scan').disabled=!actionable || limited;
+  $('#btn-scan').hidden=limited;
+  $('#scan-label').textContent=app?.id.startsWith('macapp|')?'应用内清理':'查看数据';
+  $('#btn-backup').hidden=!backup;
+  $('#btn-backup').disabled=!actionable || !backup;
+  pane.hidden=!app;
+  const summary=$('#selection-summary');
   if (!app) {
-    pane.innerHTML='<div class="empty-pane"><span class="placeholder-icon">'+icon('app',31)+'</span><div>'+
-      '<b>'+(ui.loading?'正在读取本机软件':'选择软件，查看安装详情')+'</b>'+
-      '<div class="note">想先保存会话和配置？在“支持备份”中选择 Codex 或 Claude Code，无需卸载。</div></div></div>';
+    summary.replaceChildren();
+    $('#pane-icon').replaceChildren();
     return;
   }
-  const pending=ui.loading && !app.actionToken && app.kind==='msix';
-  const unavailable=app.kind==='msix' && ui.partial.includes('MSIX');
-  const shared=Boolean(app.backupProfile && ui.apps.some(other=>other.id!==app.id&&other.backupProfile===app.backupProfile));
-  const mode=app.backupProfile?(shared?'会话和配置可能由多个安装共用':'可备份本机会话和配置'):'残留仅供查看';
-  const path=app.installLocation;
-  const sourceId=app.kind==='msix' ? app.id.slice(5) : '';
-  pane.innerHTML='<div id="pane-icon">'+appIcon(app,37)+'</div><div class="details">'+
-    '<div class="detail-title">'+clipped(fullName(app),'bold select')+
-    (app.aiProfile?'<span class="detail-type">AI 应用</span>':'')+
-    (pending?'<span class="detail-type">核对权限中</span>':unavailable?'<span class="detail-type">权限未核实</span>':!app.canUninstall?'<span class="detail-type">不提供卸载</span>':'')+'</div>'+
-    '<div class="detail-line"><span>版本</span>'+clipped(app.version,'select')+'<span>安装类型</span>'+
-      clipped(app.installType,'select')+'<span>发布者</span>'+clipped(app.publisher,'select')+'</div>'+
-    '<div class="detail-bottom"><span>'+(sourceId?'包标识':app.kind==='cli'?'启动文件':'安装位置')+'</span>'+
-    (sourceId?clipped(sourceId,'select'):path?locationText(path):'<span class="note">未提供</span>')+'</div></div>'+
-    '<div class="pane-actions"><div class="action-line">'+
-    (app.backupProfile?'<button id="pane-backup" class="primary" '+(backup?'':'disabled')+'>备份会话…</button>':'')+
-    (app.canUninstall||pending?'<button id="pane-uninstall" '+(actionable?'':'disabled')+'>卸载…</button>':'')+
-    '<button id="pane-scan" '+(actionable?'':'disabled')+'>应用内清理…</button></div>'+
-    '<div class="note">'+mode+'</div></div>';
-  bindAction('#pane-backup',()=>showPreview(app,true));
-  bindAction('#pane-uninstall',()=>askUninstall(app));
-  bindAction('#pane-scan',()=>showPreview(app,false));
+  $('#pane-icon').innerHTML=appIcon(app,30);
+  const note=accessNote(app);
+  const path=app.kind==='msix'?app.id.slice(5):app.installLocation;
+  summary.innerHTML='<div class="detail-title">'+clipped(fullName(app),'bold select')+
+      (note?clipped(note,'detail-type'):'')+'</div>'+
+    '<div class="detail-bottom select">'+(path?locationText(path):clipped(app.installType))+'</div>';
 }
 function paintRowIcons() {
   for (const row of rows.children) {
@@ -97,7 +106,7 @@ function paintRowIcons() {
     const cell=$('.app-icon',row);
     if (ui.icons.get(app.id) && !cell.querySelector('img')) cell.outerHTML=appIcon(app);
   }
-  if (selectedApp() && $('#pane-icon')) $('#pane-icon').innerHTML=appIcon(selectedApp(),37);
+  if (selectedApp()) $('#pane-icon').innerHTML=appIcon(selectedApp(),30);
 }
 async function loadIcons() {
   if (loadingIcons) return;
@@ -127,7 +136,8 @@ const observer=new IntersectionObserver(entries=>{
 
 function renderList(resetScroll=false) {
   const query=search.value.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  ui.visible=ui.apps.filter(app=>inTab(app)&&query.every(term=>app.keywords.includes(term))).sort(order);
+  ui.visible=ui.apps.filter(app=>inTab(app)&&query.every(term=>app.keywords.includes(term)||
+    (/[\\/]/.test(term)&&app.installLocation?.normalize('NFKC').toLowerCase().includes(term)))).sort(order);
   if (!selectedApp()) ui.selected=null;
   for (const button of $$('[data-sort]')) {
     const active=button.dataset.sort===ui.sort;
@@ -136,10 +146,11 @@ function renderList(resetScroll=false) {
   observer.disconnect();
   rows.innerHTML=ui.visible.map((app,i)=>{
     const alias=productName(app)!==app.name;
+    const label=listName(app);
     const detail=alias?'<span class="package">'+display(app.name)+'</span>':'';
     return '<tr id="sw-'+i+'" data-index="'+i+'" aria-selected="'+(app.id===ui.selected)+'">'+
       '<td><div class="name-cell" title="'+display(fullName(app))+'">'+appIcon(app)+
-      '<span class="clip">'+display(productName(app))+'</span>'+detail+
+      '<span class="clip">'+display(label)+'</span>'+detail+
       (app.aiProfile&&ui.filter==='all'?'<span class="ai-mark">AI</span>':'')+'</div></td>'+
       '<td>'+clipped(app.publisher)+'</td><td>'+clipped(app.version)+'</td><td><span class="clip" title="'+
       display(app.installType)+'">'+display(sourceLabel(app))+'</span></td><td class="num">'+(app.sizeKb?bytes(app.sizeKb*1024):'—')+
@@ -170,9 +181,11 @@ function selectRow(index, scroll=false) {
   ui.selected=app.id;
   const row=rows.children[index];
   row.setAttribute('aria-selected','true');
-  if (scroll) row.scrollIntoView({block:'nearest'});
   syncActive();
   showDetails();
+  if (scroll || row.getBoundingClientRect().bottom>scrollList.getBoundingClientRect().bottom) {
+    row.scrollIntoView({block:'nearest'});
+  }
   renderStatus();
 }
 function switchTab(key) {
@@ -233,9 +246,9 @@ async function contextActions(app) {
   let menu;
   try {
     menu=await window.__TAURI__.menu.Menu.new({items:[
-      {text:'备份会话…',enabled:Boolean(app.backupProfile),action:()=>showPreview(app,true)},
-      {text:'预览残留',action:()=>showPreview(app,false)},
-      {text:'卸载…',enabled:Boolean(app.canUninstall),action:()=>askUninstall(app)},
+      {text:$('#btn-uninstall').textContent.trim(),enabled:Boolean(app.canUninstall),action:()=>askUninstall(app)},
+      ...($('#btn-scan').hidden?[]:[{text:$('#scan-label').textContent+'…',action:()=>showPreview(app,false)}]),
+      ...(app.backupProfile?[{text:'备份会话…',action:()=>showPreview(app,true)}]:[]),
       {item:'Separator'},
       {text:'安装详情',action:()=>appActions(app)}
     ]});
@@ -249,7 +262,13 @@ rows.onclick=event=>{
   scrollList.focus({preventScroll:true});
   selectRow(Number(row.dataset.index));
 };
-rows.ondblclick=()=>appActions(selectedApp());
+rows.ondblclick=event=>{
+  const row=event.target.closest('tr[data-index]');
+  const app=selectedApp();
+  if (!row || ui.visible[Number(row.dataset.index)]?.id!==app?.id) return;
+  if (app?.canUninstall) askUninstall(app);
+  else appActions(app);
+};
 rows.oncontextmenu=event=>{
   event.preventDefault();
   const row=event.target.closest('tr[data-index]');
@@ -262,7 +281,8 @@ scrollList.onkeydown=event=>{
   if (event.target!==scrollList||!ui.visible.length||event.isComposing) return;
   const last=ui.visible.length-1;
   const pos=ui.visible.findIndex(app=>app.id===ui.selected);
-  const page=Math.max(1,Math.floor((scrollList.clientHeight-30)/29)-1);
+  const rowHeight=rows.firstElementChild?.offsetHeight||29;
+  const page=Math.max(1,Math.floor((scrollList.clientHeight-$('#list-head').offsetHeight)/rowHeight)-1);
   const destinations={ArrowDown:pos+1,ArrowUp:pos<0?last:pos-1,Home:0,End:last,PageUp:pos-page,PageDown:pos+page};
   if (Object.hasOwn(destinations,event.key)) {
     event.preventDefault();
@@ -327,7 +347,16 @@ document.addEventListener('keydown',event=>{
   }
   if (mod&&key.toLowerCase()==='f') {search.focus();search.select();}
   if (key==='F5'||mod&&key.toLowerCase()==='r') reload();
-  if (key==='Escape'&&search.value) clearSearch();
+  if (key==='Escape') {
+    if (search.value) clearSearch();
+    else if (ui.selected) {
+      ui.selected=null;
+      $('tr[aria-selected="true"]',rows)?.setAttribute('aria-selected','false');
+      syncActive();
+      showDetails();
+      scrollList.focus({preventScroll:true});
+    }
+  }
 },true);
 document.addEventListener('contextmenu',event=>{
   if (!event.target.closest('input,textarea,.select,.path')) event.preventDefault();

@@ -33,10 +33,13 @@ async function updateRules() {
   }
 }
 async function settings() {
-  if (ui.view!=='list'||ui.busy||!ui.config) return;
+  if (ui.view!=='list'||ui.busy||popup.open||!ui.config) return;
   const cfg=ui.config;
   let helper=null;
-  try { helper=await invoke('helper_status'); } catch { helper=null; }
+  if (IS_MAC) {
+    try { helper=await invoke('helper_status'); } catch { helper=null; }
+    if (ui.view!=='list'||ui.busy||popup.open||cfg!==ui.config) return;
+  }
   const helperSection=helper && !helper.authorized ?
     '<fieldset><legend>系统目录清理授权（仅需一次）</legend>'+
     '<div class="rule-actions"><span id="helper-detail">'+esc(helper.message)+'</span><button id="install-helper">完成授权…</button></div>'+
@@ -104,7 +107,7 @@ function help() {
     '<div class="brand"><img src="icon.png" width="36" height="36" alt=""><div><h3>AI Cleaner</h3><div id="product-description">卸载 AI 工具</div>'+
     '<span class="note">版本 '+esc(ui.version)+'</span></div></div>'+
     '<h4>备份与恢复</h4><p>在“备份记录”中可校验 SHA-256、按文件名筛选条目、恢复到新目录，或对 schema 2 归档执行带 .pre-restore 防护的原位恢复。应用内清理支持将选中会话导出为可读 Markdown。</p>'+
-    '<h4>AI 体检与快捷操作</h4><p>点击“AI 体检”并行盘点全机缓存、会话与已卸载孤儿残留。'+(typeof IS_MAC!=='undefined'&&IS_MAC?'⌘F 搜索，↑ ↓ 选择，⌘R 刷新。':'Ctrl+F 搜索，↑ ↓ 选择，F5 刷新。')+'</p>'+
+    '<h4>AI 体检与快捷操作</h4><p>双击应用或按 Delete 打开卸载确认，Enter 查看详情。AI 体检可查看缓存、模型与残留。'+(typeof IS_MAC!=='undefined'&&IS_MAC?'⌘F 搜索，↑ ↓ 选择，⌘R 刷新。':'Ctrl+F 搜索，↑ ↓ 选择，F5 刷新。')+'</p>'+
     '<h4>数据与隐私</h4><p>ZIP 未加密，只含预览列出的本地文件。软件清单和会话不上传。规则自动更新可在设置中关闭，软件更新需手动检查。</p>'+
     '<details><summary>查看可分享的诊断摘要</summary><textarea id="diag" rows="6" spellcheck="false" aria-label="诊断摘要" readonly>'+
     esc(diagnostics())+'</textarea><div class="edit-row"><span class="note" id="copy-status">仅含版本、计数和状态。请手动说明复现步骤。</span>'+
@@ -159,23 +162,137 @@ async function checkClientUpdate() {
   }
 }
 
+function scopeRows(entries) {
+  return entries.map(item=>{
+    const label=item.kind==='keep'?'保留':item.kind==='archive'?'归档后清理':'隔离';
+    return '<div class="scope-row"><div class="select">'+display(item.path)+
+      '<div class="note">'+display(item.reason)+'</div></div><span class="'+
+      (item.kind==='keep'?'protected-text':'')+'">'+label+'</span></div>';
+  }).join('');
+}
+
+function uninstallReceipt(result) {
+  const kept=result.retained.map(([path,reason])=>({path,reason,kind:'keep'}));
+  const partial=result.warnings.length>0;
+  showDialog(partial?'应用已卸载，部分残留已保留':'卸载完成',
+    '<div class="brand">'+icon(partial?'alert':'success',24)+'<h3>'+display(result.appName)+'</h3></div>'+
+    '<p>已隔离 '+count(result.isolated)+' 项，停止 '+count(result.stoppedJobs)+' 个启动任务，清理 '+count(result.cleanedFiles)+' 个文件。</p>'+
+    (result.backup?'<p class="note">已校验备份　'+display(result.backup.zipName)+'</p>':'')+
+    '<p class="note">隔离文件仍占用磁盘空间。可按 manifest.json 记录的原路径找回。</p>'+
+    (partial?'<p class="error select">'+result.warnings.map(display).join('<br>')+'</p>':'')+
+    (kept.length?'<details><summary>已保留 '+count(kept.length)+' 项</summary><div class="scope-list" tabindex="0">'+scopeRows(kept)+'</div></details>':'')+
+    settingMessage(),'<button id="open-quarantine">'+icon('folder')+'打开隔离区</button><span class="spacer"></span>'+
+    '<button class="primary" data-close id="oneclick-done">完成</button>','#oneclick-done','oneclick');
+  $('#open-quarantine').onclick=()=>openFolder(result.quarantine);
+  requestReload();
+}
+
+async function askOneClick(app) {
+  const params={appId:app.id,actionToken:app.actionToken};
+  showDialog('确认卸载',
+    '<div class="brand">'+appIcon(app,32)+'<div><h3 class="select">'+display(fullName(app))+'</h3>'+
+    '<div class="note select">'+display(app.installLocation)+'</div></div></div>'+
+    '<div id="oneclick-status" role="status">正在核对启动项、运行进程和共享依赖…</div>'+
+    '<details id="uninstall-scope" hidden><summary>查看处理范围</summary><div class="scope-list" tabindex="0"></div></details>',
+    (app.backupProfile?'<button id="backup-first">'+icon('backup')+'先备份…</button>':'')+
+    '<span class="spacer"></span><button id="uninstall-cancel" data-close>取消</button>'+
+    '<button class="danger" id="uninstall-confirm" disabled>一键卸载</button>','#uninstall-cancel','oneclick');
+  const status=$('#oneclick-status'),confirm=$('#uninstall-confirm'),scope=$('#uninstall-scope');
+  const backup=$('#backup-first');
+  if (backup) {
+    backup.disabled=true;
+    backup.onclick=()=>{popup.close();showPreview(app,true);};
+  }
+  try {
+    const p=await invoke('one_click_uninstall',{...params,previewToken:null});
+    if (!popup.open || !status.isConnected || p.appId!==app.id) return;
+    const kept=p.entries.filter(i=>i.kind==='keep');
+    const archives=p.entries.filter(i=>i.kind==='archive');
+    const n=p.entries.length-kept.length-archives.length;
+    status.innerHTML='<p class="oneclick-counts"><b>隔离 '+count(n)+' 项</b><span>归档后清理 '+count(archives.length)+' 项</span>'+
+      '<span class="protected-text">保留 '+count(kept.length)+' 项</span></p>'+
+      (p.blocked?'<p class="error">'+display(p.blocked)+'</p>':
+       '<p>'+(p.running?'将先请求 '+count(p.running)+' 个相关进程退出。':'')+
+        '应用和独占组件移入本机隔离区。共享依赖保留。'+(archives.length?'其他专属数据写入未加密 ZIP，校验后清理。':'')+'</p>');
+    scope.hidden=false;
+    $('.scope-list',scope).innerHTML=scopeRows(p.entries);
+    if (!p.token || p.blocked) return;
+    confirm.disabled=false;
+    confirm.onclick=async()=>{
+      confirm.disabled=true;
+      popup.close();
+      if (!canActOn(app)) return showError('未启动卸载','选择已变化，请刷新后重试。');
+      try{
+        const result=await work('正在卸载 '+productName(app)+'…','正在重新核对共享依赖并隔离独占组件。',()=>
+          invoke('one_click_uninstall',{...params,previewToken:p.token}));
+        uninstallReceipt(result);
+      } catch(error) {
+        showError('请核对卸载状态',error);
+        requestReload();
+      }
+    };
+  } catch(error) {
+    if (popup.open && status.isConnected) {
+      status.className='error';
+      status.textContent='无法核对卸载范围。'+errorText(error);
+    }
+  } finally {if (backup) backup.disabled=false;}
+}
+
+function managedPackage(app) {
+  return ['winget','scoop','yarn','pnpm','bun'].includes(app.kind);
+}
 function askUninstall(app) {
   if (!app?.canUninstall || !canActOn(app)) return;
-  const manager=app.kind==='npm' ? '将从下面的全局安装目录卸载此 npm 包。' :
-    app.kind==='msix' ? 'Windows 将为当前用户移除此应用，应用自身的数据也可能被删除。' :
-    app.installType.includes('macOS') ? '将停止相关后台进程与 launchd 服务并移除应用本体，随后可在残留页统一归档至 AI Cleaner 自有目录后清理。' :
-    '将启动此软件的卸载程序，可能出现系统权限提示。';
-  const shared = ui.apps.some(other=>other.id!==app.id && app.backupProfile && other.backupProfile===app.backupProfile);
-  const message=app.backupProfile ? (shared?'检测到多个安装可能共用会话。请先备份，卸载后会重新检查共享情况。':'请先备份重要数据。卸载后的残留需要另行预览和确认。')
-    :'卸载程序可能自行移除数据。AI Cleaner 对此安装来源的残留只提供预览。';
+  const trash=bundleOnly(app);
+  const isMac=app.id.startsWith('macapp|');
+  if (isMac && !trash) return askOneClick(app);
+  const manager=trash ? (app.id.includes('unityeditor')
+      ? '将该版本的编辑器、文档和配套模块移入废纸篓。Unity Hub、授权服务和其他版本保留。'
+      : '仅将 GarageBand 应用移入废纸篓。保留工程、共享音色和用户数据。') :
+    app.kind==='npm' ? '将从此安装目录移除全局包。' :
+    managedPackage(app) ? '通过 '+sourceLabel(app)+' 移除所选安装。共用配置、会话和缓存保留。' :
+    app.kind==='msix' ? 'Windows 将为当前用户移除此应用，应用数据也可能被删除。' :
+    '将启动软件的卸载程序。它可能要求授权或移除应用数据。';
+  const shared=app.backupProfile && ui.apps.some(other=>other.id!==app.id && other.backupProfile===app.backupProfile);
+  const message=shared?'其他安装可能共用数据，建议先备份会话。':
+    app.backupProfile?'如需保留会话，建议先备份。':'';
   showDialog('确认卸载',
     '<div class="brand">'+appIcon(app,32)+'<div><h3 class="select">'+display(fullName(app))+'</h3><span class="note">'+display(app.installType)+
     (app.version?'　版本 '+display(app.version):'')+'</span></div></div>'+
     (app.installLocation?'<div class="select detail-path">'+display(app.installLocation)+'</div>':'')+
-    '<p>'+esc(manager)+'</p><p>'+esc(message)+'</p>',
+    '<p>'+esc(manager)+'</p>'+(message?'<p>'+esc(message)+'</p>':'')+
+    (trash||managedPackage(app)?'':'<details id="uninstall-scope"><summary>查看可能的残留</summary><div class="scope-list" role="status"></div></details>'),
     (app.backupProfile?'<button id="backup-first">'+icon('backup')+'先备份…</button>':'')+
-    '<span class="spacer"></span><button id="uninstall-cancel" data-close>取消</button><button id="uninstall-confirm">确认卸载</button>',
+    '<span class="spacer"></span><button id="uninstall-cancel" data-close>取消</button>'+
+    '<button id="uninstall-confirm" class="danger">'+(trash?'移入废纸篓':'确认卸载')+'</button>',
     '#uninstall-cancel');
+  const scope=$('#uninstall-scope');
+  if (scope) scope.ontoggle=async()=>{
+    if (!scope.open || scope.dataset.loaded) return;
+    scope.dataset.loaded='1';
+    const info=$('.scope-list',scope);
+    const confirm=$('#uninstall-confirm');
+    const backup=$('#backup-first');
+    confirm.disabled=true;
+    if (backup) backup.disabled=true;
+    info.textContent='正在核对文件，未做任何更改…';
+    try {
+      const result=await invoke('scan_leftovers',{appId:app.id});
+      const items=result.items;
+      info.innerHTML=items.length
+        ? '<p class="note">共 '+count(items.length)+' 项，卸载后重新核对。</p>'+
+          items.map(i=>'<div class="scope-row"><span class="select">'+display(i.path)+'</span><span>'+
+            (i.actionKind==='protected'?'已保护':bytes(i.size))+'</span></div>').join('')
+        : '<p class="note">暂未发现可识别的残留。</p>';
+    } catch(error) {
+      info.textContent='无法预览。'+errorText(error);
+      delete scope.dataset.loaded;
+    } finally {
+      confirm.disabled=false;
+      if (backup) backup.disabled=false;
+    }
+  };
   bindAction('#backup-first',()=>{ popup.close(); showPreview(app,true); });
   $('#uninstall-confirm').onclick=async () => {
     popup.close();
@@ -197,9 +314,10 @@ function appActions(app) {
   showDialog('软件操作','<div class="brand">'+appIcon(app,32)+'<div><h3>'+display(fullName(app))+'</h3><span class="note">'+
     display(app.installType)+'　'+display(app.version)+'</span></div></div>'+
     (app.installLocation?'<p class="select detail-path">'+display(app.installLocation)+'</p>':'')+
-    (!app.canUninstall?'<p class="note">此安装来源不提供卸载操作。</p>':''),
+    (accessNote(app)?'<p class="note">'+display(accessNote(app))+'</p>':''),
     (app.backupProfile?'<button id="act-backup" class="primary">备份会话…</button>':'')+
-    '<button id="act-scan">预览残留</button>'+(app.canUninstall?'<button id="act-uninstall">卸载…</button>':'')+
+    ($('#btn-scan').hidden?'':'<button id="act-scan">'+esc($('#btn-scan').textContent.trim())+'…</button>')+
+    (app.canUninstall?'<button id="act-uninstall">卸载…</button>':'')+
     '<button id="act-cancel" data-close>取消</button>','#act-cancel');
   bindAction('#act-backup',()=>{popup.close();showPreview(app,true);});
   bindAction('#act-scan',()=>{popup.close();showPreview(app,false);});

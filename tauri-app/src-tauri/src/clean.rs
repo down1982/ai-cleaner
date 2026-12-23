@@ -1312,6 +1312,8 @@ fn backup_filtered(
     partial_opts.write(true).create_new(true);
     #[cfg(windows)]
     partial_opts.share_mode(0);
+    #[cfg(unix)]
+    partial_opts.mode(0o600);
     let file = partial_opts.open(&partial)?;
     let identity = stamp(&file)?;
     let mut published = false;
@@ -1793,8 +1795,17 @@ pub fn run_checked(
                 }
                 if complete {
                     for dir in &group.cleanup_dirs {
-                        let _ = fs::remove_dir(dir);
+                        if let Err(err) = fs::remove_dir(dir) {
+                            if err.kind() != io::ErrorKind::NotFound {
+                                complete = false;
+                                result
+                                    .retained_files
+                                    .push(dir.to_string_lossy().into_owned());
+                            }
+                        }
                     }
+                }
+                if complete {
                     if let Some(container) = &group.cleanup_container {
                         containers_to_prune.insert(container.clone());
                     }
@@ -2037,6 +2048,44 @@ fn remove_dir_no_symlinks(root: &Path, retained: &mut Vec<String>) -> (u64, u64,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn private_backup_reports_a_directory_that_changed_during_cleanup() {
+        let f = crate::tests::Fixture::new();
+        let source = f.path.join("app_data");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("old.txt"), b"old").unwrap();
+        let mut items = [crate::tests::row(&source, "cache", true)];
+        let plan = Plan::capture_multi(
+            17,
+            "sample",
+            "Sample",
+            "sample",
+            f.path.join("backups"),
+            &mut items,
+        )
+        .unwrap();
+        let control = crate::transfer::Control::default();
+        let res = run_checked(
+            &plan,
+            &plan.all_group_ids(),
+            &mut control.begin(17, |_| {}),
+            || {
+                fs::write(source.join("new.txt"), b"new").unwrap();
+                Ok(())
+            },
+        );
+        assert!(res.ok);
+        assert_eq!(res.cleaned_items, 0);
+        assert_eq!(res.cleaned_files, 1);
+        assert_eq!(res.retained_files, [source.to_string_lossy()]);
+        assert_eq!(fs::read(source.join("new.txt")).unwrap(), b"new");
+        assert_eq!(
+            fs::metadata(res.backup.unwrap().zip_path).unwrap().mode() & 0o077,
+            0
+        );
+    }
 
     #[test]
     fn zip_options_uses_stored_for_compressed_or_large_files() {

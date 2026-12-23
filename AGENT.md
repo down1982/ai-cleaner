@@ -46,6 +46,8 @@ irm "https://down1982.github.io/ai-cleaner/skill/SKILL.md" -OutFile "$HOME\.agen
 
 ## 3. `ai-cleaner-cli` 完整命令参考（macOS）
 
+同一可执行文件提供两个入口。执行 `mcp` 启动只读 stdio 服务，调用 `list_installed_ai_apps` 时传入 `include_all: true` 可查看全部应用。通过 SSH 操作时，可先用 `list-apps --json` 取得完整 ID，再用 `scan` 核对位置、进程和后台任务。涉及写入时使用完整 ID，模糊匹配只能预览。
+
 ```bash
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" helper-status
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-apps [--ai] [--json]
@@ -56,14 +58,36 @@ irm "https://down1982.github.io/ai-cleaner/skill/SKILL.md" -OutFile "$HOME\.agen
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" scan-in-app <app> [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" clean-in-app <app> [--categories cache,runtime] [--skip-cache-backup] [--confirm] [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" export-sessions orca --out ~/Downloads/orca-sessions.zip --stop-first
-"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean orca --confirm
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean "<安装 ID>" --dry-run --json
+"/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" uninstall-and-clean "<安装 ID>" --confirm --plan-token "<预览令牌>" --json
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" list-backups [--json]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" verify <归档.zip>
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" restore <归档.zip> [--only hooks.json] [--in-place --confirm]
 "/Applications/AI Cleaner.app/Contents/MacOS/ai-cleaner-cli" mcp   # 启动只读 Stdio MCP Server（6 工具）
 ```
 
-> 离线残留画像扫描与清理还支持 `scan-leftovers <profile>` 与 `clean-leftovers <profile> --confirm`；原位覆盖恢复（`--in-place`）必须显式附带 `--confirm` 且会自动创建防误删备份。
+应用已卸载时，用 `scan-leftovers <profile>` 复查，确认范围后再用 `clean-leftovers <profile> --confirm`。除已有 AI 应用外，还支持 `obs-studio`、`epic-games-launcher`、`t3-code`、`kirocrew`、`videofusion`、`pycharm`、`datagrip` 和 `dbeaver`。用 `restore <归档.zip> --out <新目录>` 试恢复。原位恢复需要 `--in-place --confirm`，会先备份。
+
+GarageBand 仅允许从标准应用目录移入废纸篓。Unity Editor 仅处理识别出的单一版本目录。两者均保留个人数据和共享服务，系统拒绝移动时停止。
+
+### 一键卸载
+
+通过 `list-apps --json` 获取安装 ID。一次可传多个完整 ID，单个安装可绑定预览令牌。整批先核对身份，再逐项执行。中途失败时停止，已完成的独立应用不自动回滚。以重新扫描的清单和每个应用的回执为准。
+
+- macOS 会请求应用正常退出，核对专属启动项、命令入口、正在使用的文件和外部引用。应用包及独占组件移到 `~/Library/Application Support/AI Cleaner/Quarantine/` 的私有子目录。每次的 `manifest.json` 将隔离文件对应到原路径。需要还原时先核对原位置为空，按清单移回。普通专属数据由已校验的 ZIP 保护，隔离和备份都占用磁盘空间。共享运行时、个人工程及无法确认归属的内容保留。
+- Windows 的命令行卸载调用对应包管理器。Claude Code 支持核对 WinGet 便携包、Scoop、npm、Yarn Classic、pnpm 旧布局及 v11 隔离目录、Bun。系统和用户范围分别核对，缓存、存储池、重复入口不作为独立安装。缺少管理器、来源冲突或无法定位原安装时只读。官方独立版支持识别与备份。
+- 回归入口在 `tauri-app/scripts/qa/`。在隔离目录用 `macos-oneclick.py` 验证真实用户域启动项和失败回滚。用 `windows-managed.ps1` 验证真实管理器的离线样本。两者都要求传入临时目录和待测 CLI，避免使用个人项目作为测试数据。
+
+Windows 下用以下证据区分同名安装。
+
+| 来源 | 识别与卸载条件 |
+| --- | --- |
+| [原生安装](https://code.claude.com/docs/en/setup) | 即使不在 PATH，也核对 `.local\bin\claude.exe` 和 `.local\share\claude\versions`。链接或文件内容与版本匹配时可识别，保留手动卸载。 |
+| [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/uninstall) | 核对 `Anthropic.ClaudeCode` 的便携包文件、注册表与安装范围，合并同一安装的链接。查不到唯一匹配项时不调用管理器。 |
+| [Scoop](https://github.com/ScoopInstaller/Main/blob/master/bucket/claude-code.json) | 按用户或全局根目录核对当前版本、安装清单和 shim 目标。仅调用已定位的 Scoop，保留 persist。 |
+| npm 和 [Yarn Classic](https://classic.yarnpkg.com/lang/en/docs/cli/global/) | 分别核对 npm prefix 和 Yarn 全局目录。Yarn 的 bin 位置与存放全局包的位置可独立指定。 |
+| [pnpm](https://pnpm.io/global-packages) | 核对 `global\node_modules`、数字版本目录和 `global\v11\<分组>\node_modules`。按全局清单识别直接依赖，按真实目录去重。 |
+| [Bun](https://bun.com/docs/runtime/bunfig) | 核对 `BUN_INSTALL_GLOBAL_DIR`、用户级 `install.globalDir`、`BUN_INSTALL` 和默认目录，无法验证实际目标时保留只读。 |
 
 ---
 

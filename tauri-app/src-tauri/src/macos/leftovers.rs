@@ -75,7 +75,9 @@ fn contains_git_repo(root: &Path) -> bool {
 
 struct Collector {
     items: Vec<Leftover>,
-    seen: BTreeSet<String>,
+    // APFS may resolve different spellings to one file. Row IDs/patches
+    // on the same database/configuration still need distinct actions.
+    seen: BTreeSet<(u64, u64, String)>,
 }
 
 impl Collector {
@@ -102,7 +104,11 @@ impl Collector {
         let Ok(meta) = fs::symlink_metadata(path) else {
             return;
         };
-        let key = format!("{}|{}", path.to_string_lossy(), patch_target.unwrap_or(""));
+        let key = (
+            meta.dev(),
+            meta.ino(),
+            patch_target.unwrap_or("").to_owned(),
+        );
         if !self.seen.insert(key) {
             return;
         }
@@ -1141,6 +1147,42 @@ fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_onl
     }
 }
 
+// Ordinary desktop app candidates are guesses, not permission to follow
+// links, erase repositories or operate on a shared service. Inspect every
+// path component and fail closed on unreadable entries.
+fn keep_reason(root: &Path) -> Option<&'static str> {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.file_name().is_some_and(|f| f == ".git") {
+            return Some("包含 Git 仓库，已保护");
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return Some("无法核对文件，已保留");
+        };
+        if meta.file_type().is_symlink() {
+            if path == root {
+                return Some("目录链接，已保留");
+            }
+            continue;
+        }
+        if meta.is_file() && meta.nlink() > 1 {
+            return Some("包含硬链接，已保留该项");
+        }
+        if meta.is_dir() {
+            let Ok(entries) = fs::read_dir(path) else {
+                return Some("目录不可读，已保留");
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return Some("目录不可读，已保留");
+                };
+                pending.push(entry.path());
+            }
+        }
+    }
+    None
+}
+
 fn collect_generic_macos(
     c: &mut Collector,
     app: &AppEntry,
@@ -1149,7 +1191,7 @@ fn collect_generic_macos(
     authorized: bool,
     backup_only: bool,
 ) {
-    if backup_only {
+    if backup_only || super::apps::bundle_only(bundle_id) {
         return;
     }
     let home = home_dir();
@@ -1192,9 +1234,78 @@ fn collect_generic_macos(
             "caches",
         ));
     }
+    // Bundle-specific paths that cannot be derived from the display name.
+    let bid = bundle_id.to_ascii_lowercase();
+    match bid.as_str() {
+        "com.obsproject.obs-studio" => candidates.push((
+            lib.join("Application Support/obs-studio"),
+            "OBS 配置与场景",
+            "config",
+            "app-support",
+        )),
+        "com.t3tools.t3code" => {
+            candidates.push((
+                lib.join("Caches/t3code-updater"),
+                "更新器缓存",
+                "cache",
+                "caches",
+            ));
+            for name in ["t3code-v2", "t3code-backend-recovery"] {
+                candidates.push((
+                    lib.join("Application Support").join(name),
+                    "T3 应用数据",
+                    "app_data",
+                    "app-support",
+                ));
+            }
+            push_protected_if_exists(c, &home.join(".t3"), "T3 工作区，已保护");
+        }
+        "com.amazon.kiro.crew" => candidates.push((
+            lib.join("Logs/kirocrew-desktop"),
+            "Kiro 日志",
+            "cache",
+            "logs",
+        )),
+        "com.lemon.lvpro" => candidates.push((
+            lib.join("Preferences/com.lemon.lvpro.helper.renderer.plist"),
+            "渲染器偏好设置",
+            "config",
+            "preferences",
+        )),
+        "com.jetbrains.datagrip" | "com.jetbrains.pycharm" => {
+            let product = if bid.ends_with(".datagrip") {
+                "DataGrip"
+            } else {
+                "PyCharm"
+            };
+            for (folder, owner, cat, bucket) in [
+                (
+                    "Application Support",
+                    "IDE 设置与插件",
+                    "config",
+                    "app-support",
+                ),
+                ("Caches", "IDE 缓存与本地历史", "cache", "caches"),
+                ("Logs", "IDE 日志", "cache", "logs"),
+            ] {
+                let parent = lib.join(folder).join("JetBrains");
+                if let Ok(entries) = fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        if is_product_version(&entry.file_name().to_string_lossy(), product) {
+                            candidates.push((entry.path(), owner, cat, bucket));
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
     for (path, owner, cat, bucket) in candidates {
-        if path.is_dir() && contains_git_repo(&path) {
-            push_protected_if_exists(c, &path, "包含 .git 代码仓库（只读保护）");
+        if fs::symlink_metadata(&path).is_err() {
+            continue;
+        }
+        if let Some(reason) = keep_reason(&path) {
+            push_protected_if_exists(c, &path, reason);
         } else {
             c.push_item(&path, owner, "desktop", authorized, true, "delete", cat, bucket, None);
         }
@@ -1203,24 +1314,16 @@ fn collect_generic_macos(
         let bid_lower = bundle_id.to_ascii_lowercase();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            let by_bid = name.starts_with(&bid_lower);
+            let by_bid = name
+                .strip_prefix(&bid_lower)
+                .is_some_and(|s| s.starts_with('.'));
             let by_compact = compact.len() >= 5
                 && name
                     .trim_end_matches(".plist")
                     .split(['.', '-', '_'])
                     .any(|seg| seg == compact);
             if by_bid || by_compact {
-                c.push_item(
-                    &entry.path(),
-                    "LaunchAgent 配置",
-                    "desktop",
-                    authorized,
-                    true,
-                    "delete",
-                    "config",
-                    "launch-agents",
-                    None,
-                );
+                push_protected_if_exists(c, &entry.path(), "后台启动项，需单独核对依赖");
             }
         }
     }
@@ -1256,6 +1359,40 @@ fn collect_generic_macos(
             }
         }
     }
+}
+
+/// Materialize only candidates already scoped by the local uninstall planner.
+/// Never turn generic name matches or entire dot-directories into actions.
+pub(super) fn approved_archive(paths: &[PathBuf]) -> Vec<Leftover> {
+    let mut collector = Collector::new();
+    for path in paths {
+        collector.push_item(
+            path,
+            "应用专属数据",
+            "desktop",
+            true,
+            true,
+            "delete",
+            "app_data",
+            "app-support",
+            None,
+        );
+    }
+    collector.items
+}
+
+fn is_product_version(name: &str, product: &str) -> bool {
+    let Some(version) = name.strip_prefix(product) else {
+        return false;
+    };
+    let Some((year, minor)) = version.split_once('.') else {
+        return false;
+    };
+    year.len() == 4
+        && year.starts_with("20")
+        && year.bytes().all(|c| c.is_ascii_digit())
+        && (1..=2).contains(&minor.len())
+        && minor.bytes().all(|c| c.is_ascii_digit())
 }
 
 fn synthetic_entry(bundle_id: &str, name: &str, app_path: &Path, profile: &str) -> AppEntry {
@@ -1703,6 +1840,7 @@ pub fn scan_in_app(
         .collect();
 
     match profile {
+        _ if bundle_id.as_deref().is_some_and(super::apps::bundle_only) => {}
         Some("codex") => {
             let root = home.join(".codex");
             push_recent_session_files(&mut c, &root.join("sessions"), "Codex 会话", "sessions/codex", 200);
@@ -1902,12 +2040,19 @@ pub fn scan_in_app(
     } else {
         false
     };
-    let notice = running.then(|| {
-        format!(
-            "{} 正在运行：清理缓存或数据库前建议先退出应用，避免文件锁或配置回写。",
-            app.name
-        )
-    });
+    let notice = running
+        .then(|| {
+            format!(
+                "{} 正在运行：清理缓存或数据库前建议先退出应用，避免文件锁或配置回写。",
+                app.name
+            )
+        })
+        .or_else(|| {
+            bundle_id
+                .as_deref()
+                .is_some_and(super::apps::bundle_only)
+                .then(|| "仅处理可卸载的应用本体，保留用户数据、容器和共享组件。".to_string())
+        });
 
     ScanResult {
         plan_id: 0,
@@ -1925,6 +2070,39 @@ pub fn scan_in_app(
 }
 
 pub fn synthetic_uninstalled_app(profile: &str) -> Option<AppEntry> {
+    // Retry an interrupted desktop cleanup even if the bundle is already gone.
+    // Use fixed identities, never derive cleanup paths from caller input.
+    let desktop = match profile.to_ascii_lowercase().as_str() {
+        "obs-studio" => Some(("com.obsproject.obs-studio", "OBS Studio", "OBS")),
+        "epic-games-launcher" => Some((
+            "com.epicgames.eglv2",
+            "Epic Games Launcher",
+            "Epic Games Launcher",
+        )),
+        "t3-code" => Some((
+            "com.t3tools.t3code",
+            "T3 Code (Nightly)",
+            "T3 Code (Nightly)",
+        )),
+        "kirocrew" => Some(("com.amazon.kiro.crew", "Kiro Crew", "KiroCrew")),
+        "videofusion" => Some(("com.lemon.lvpro", "VideoFusion-macOS", "VideoFusion-macOS")),
+        "pycharm" => Some(("com.jetbrains.pycharm", "PyCharm", "PyCharm")),
+        "datagrip" => Some(("com.jetbrains.datagrip", "DataGrip", "DataGrip")),
+        "dbeaver" => Some((
+            "org.jkiss.dbeaver.core.product",
+            "DBeaver Community",
+            "DBeaver",
+        )),
+        _ => None,
+    };
+    if let Some((bid, name, folder)) = desktop {
+        let path = Path::new("/Applications").join(format!("{folder}.app"));
+        let mut app = synthetic_entry(bid, name, &path, profile);
+        app.ai_profile = None;
+        app.backup_profile = None;
+        app.data_profile = None;
+        return Some(app);
+    }
     let (bundle_id, name, app_path, id) = match profile.to_ascii_lowercase().as_str() {
         "orca" => ("com.stablyai.orca", "Orca", "/Applications/Orca.app", "orca"),
         "codex" => ("com.openai.codex", "Codex", "/Applications/Codex.app", "codex"),
@@ -1973,6 +2151,82 @@ pub fn synthetic_uninstalled_app(profile: &str) -> Option<AppEntry> {
 mod tests {
     use super::*;
     use crate::tests::Fixture;
+
+    #[test]
+    fn collector_merges_aliases_without_losing_distinct_db_rows() {
+        let f = Fixture::new();
+        let path = f.path.join("Blender");
+        fs::create_dir(&path).unwrap();
+        let alias = f.path.join("blender");
+        let mut c = Collector::new();
+        for q in [&path, &alias, &path] {
+            c.push_in_app(q, "data", "config", "data", false, true);
+        }
+        assert_eq!(c.items.len(), 1);
+        if !alias.exists() {
+            fs::create_dir(&alias).unwrap();
+            c.push_in_app(&alias, "data", "config", "data", false, true);
+            assert_eq!(c.items.len(), 2);
+        }
+        let n = c.items.len();
+        for id in ["row1", "row2", "row1"] {
+            c.push_item(
+                &path,
+                "row",
+                "ai",
+                true,
+                true,
+                "sqlite_delete",
+                "session",
+                "db",
+                Some(id),
+            );
+        }
+        assert_eq!(c.items.len(), n + 2);
+    }
+
+    #[test]
+    fn archives_safe_siblings_but_protects_workspace_and_hardlinks() {
+        let f = Fixture::new();
+        let root = f.path.join("cache");
+        fs::create_dir(&root).unwrap();
+        let other = f.path.join("regular");
+        fs::write(&other, b"keep").unwrap();
+        fs::hard_link(&other, root.join("same")).unwrap();
+        assert!(keep_reason(&root).unwrap().contains("硬链接"));
+        let repo = f.path.join("data/a/b/c/d/e/.git");
+        fs::create_dir_all(repo).unwrap();
+        assert!(keep_reason(&f.path.join("data")).unwrap().contains("Git"));
+        assert_eq!(
+            keep_reason(&f.path.join("data/a/b/c/d/e/.git")),
+            Some("包含 Git 仓库，已保护")
+        );
+        let safe = f.path.join("config");
+        fs::write(&safe, b"ok").unwrap();
+        assert!(keep_reason(&safe).is_none());
+        let link = f.path.join("ref");
+        std::os::unix::fs::symlink(&safe, &link).unwrap();
+        assert!(keep_reason(&link).is_some());
+    }
+
+    #[test]
+    fn offline_profiles_are_explicit_and_scope_jetbrains_by_product() {
+        assert!(is_product_version("DataGrip2026.3", "DataGrip"));
+        for name in [
+            "DataGrip",
+            "DataGrip2026.3-copy",
+            "DataGrip2026.3.1",
+            "PyCharm2026.3",
+            "DataGrip../",
+        ] {
+            assert!(!is_product_version(name, "DataGrip"));
+        }
+        assert_eq!(
+            synthetic_uninstalled_app("obs-studio").unwrap().id,
+            "macapp|com.obsproject.obs-studio"
+        );
+        assert!(synthetic_uninstalled_app("../obs-studio").is_none());
+    }
 
     #[test]
     fn synthetic_uninstalled_apps_cover_all_eight_macos_ecosystems() {

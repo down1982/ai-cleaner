@@ -166,10 +166,16 @@ impl Catalog {
                 Install::Npm { package, .. } => {
                     profile.npm.iter().any(|p| p.eq_ignore_ascii_case(package))
                 }
-                Install::Other if matches!(app.kind.as_str(), "npm" | "pnpm" | "bun") => profile
-                    .npm
-                    .iter()
-                    .any(|p| p.eq_ignore_ascii_case(&app.name)),
+                #[cfg(windows)]
+                Install::Managed { package, .. } => {
+                    profile.npm.iter().any(|p| p.eq_ignore_ascii_case(package))
+                }
+                Install::Other if matches!(app.kind.as_str(), "npm" | "pnpm" | "bun" | "yarn") => {
+                    profile
+                        .npm
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&app.name))
+                }
                 Install::Win32 { .. } => profile.win32.iter().any(|rule| {
                     if !rule.publisher.eq_ignore_ascii_case(app.publisher.trim()) {
                         return false;
