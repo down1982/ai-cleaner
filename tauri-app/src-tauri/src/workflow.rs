@@ -317,7 +317,11 @@ pub fn scan(
         Install::MacApp { bundle_id, .. } => Some(bundle_id.as_str()),
         _ => None,
     };
-    let profile = app.data_profile.as_deref().or(mac_bundle);
+    let profile = app
+        .data_profile
+        .as_deref()
+        .or_else(|| leftovers::windows_deep_profile(app))
+        .or(mac_bundle);
     // Installing another global package may recreate a launcher at the same
     // path. A package removal never grants access to the shared user profile.
     #[cfg(windows)]

@@ -201,6 +201,27 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
+fn is_link_meta(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        meta.file_type().is_symlink() || (meta.file_attributes() & REPARSE != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn remove_link_path(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
+    #[cfg(windows)]
+    if meta.is_dir() || (meta.file_attributes() & 0x10 != 0) {
+        return fs::remove_dir(path);
+    }
+    #[cfg(not(windows))]
+    let _ = meta;
+    fs::remove_file(path)
+}
+
 #[cfg(windows)]
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
@@ -420,6 +441,12 @@ fn snapshot_multi_target(
         Err(invalid("归档条目名称冲突过多。"))
     };
 
+    if is_link_meta(&top_meta) {
+        let link_target = fs::read_link(target)?;
+        walk.internal_symlinks.push((target.to_path_buf(), link_target));
+        return Ok(walk);
+    }
+
     if top_meta.is_file() {
         let fname = target
             .file_name()
@@ -464,7 +491,7 @@ fn snapshot_multi_target(
     let mut pending = vec![target.to_path_buf()];
     while let Some(cur) = pending.pop() {
         let meta = fs::symlink_metadata(&cur)?;
-        if meta.file_type().is_symlink() {
+        if is_link_meta(&meta) {
             let link_target = fs::read_link(&cur)?;
             walk.internal_symlinks.push((cur, link_target));
             continue;
@@ -625,7 +652,7 @@ impl Plan {
                         .ok_or_else(|| invalid("无效的软链路径。"))?;
                     check_path(parent)?;
                     let meta = fs::symlink_metadata(&path)?;
-                    if !meta.file_type().is_symlink() {
+                    if !is_link_meta(&meta) {
                         item.selectable = false;
                         item.default_selected = false;
                         item.backup = false;
@@ -1769,10 +1796,11 @@ pub fn run_checked(
                     let _ = progress.advance(1);
                 }
                 for (link_path, expected_target) in &group.internal_symlinks {
-                    let ok = fs::symlink_metadata(link_path)
-                        .is_ok_and(|m| m.file_type().is_symlink())
-                        && fs::read_link(link_path).is_ok_and(|t| t == *expected_target)
-                        && fs::remove_file(link_path).is_ok();
+                    let ok = fs::symlink_metadata(link_path).ok().is_some_and(|m| {
+                        is_link_meta(&m)
+                            && fs::read_link(link_path).is_ok_and(|t| t == *expected_target)
+                            && remove_link_path(link_path, &m).is_ok()
+                    });
                     if ok {
                         result.links_removed += 1;
                     } else {
@@ -1814,10 +1842,11 @@ pub fn run_checked(
             }
             GroupAction::UnlinkSymlink { path, target, .. } => {
                 let parent_ok = path.parent().is_some_and(|p| check_path(p).is_ok());
-                let meta_ok = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+                let meta = fs::symlink_metadata(path).ok();
+                let meta_ok = meta.as_ref().is_some_and(is_link_meta);
                 let target_ok = fs::read_link(path).is_ok_and(|t| t == *target);
                 let removed = if parent_ok && meta_ok && target_ok {
-                    match fs::remove_file(path) {
+                    match remove_link_path(path, meta.as_ref().unwrap()) {
                         Ok(()) => true,
                         #[cfg(target_os = "macos")]
                         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -1962,7 +1991,7 @@ pub fn delete_paths_without_backup(
             let _ = progress.advance(1);
             continue;
         };
-        if meta.file_type().is_symlink() {
+        if is_link_meta(&meta) {
             result.retained_files.push(item.path.clone());
             let _ = progress.advance(1);
             continue;
@@ -2014,7 +2043,7 @@ fn remove_dir_no_symlinks(root: &Path, retained: &mut Vec<String>) -> (u64, u64,
                 all_clean = false;
                 continue;
             };
-            if m.file_type().is_symlink() {
+            if is_link_meta(&m) {
                 all_clean = false;
                 retained.push(p.to_string_lossy().into_owned());
                 continue;
@@ -2129,5 +2158,72 @@ mod tests {
         }
         assert!(delete_snapshot(&snapshot, expected, false).is_err());
         assert_eq!(fs::read(path).unwrap(), b"two");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_junctions_are_unlinked_without_touching_targets() {
+        let f = crate::tests::Fixture::new();
+        let protected = f.path.join("protected-codex");
+        fs::create_dir(&protected).unwrap();
+        let secret = protected.join("sessions.jsonl");
+        fs::write(&secret, b"keep-me").unwrap();
+
+        let app_data = f.path.join("croli-data");
+        fs::create_dir_all(app_data.join("nested")).unwrap();
+        fs::write(app_data.join("state.json"), b"ok").unwrap();
+        let nested_junction = app_data.join("nested").join("codex-link");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &nested_junction.to_string_lossy(),
+                &protected.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let injected_dir = f.path.join("agent-skills");
+        fs::create_dir(&injected_dir).unwrap();
+        let injected_junction = injected_dir.join("create-image");
+        let status2 = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &injected_junction.to_string_lossy(),
+                &protected.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status2.success());
+
+        let mut dir_row = crate::tests::row(&app_data, "data", true);
+        dir_row.action_kind = Some("delete".into());
+        dir_row.archive_bucket = Some("croli".into());
+        let mut link_row = crate::tests::row(&injected_junction, "link", true);
+        link_row.kind = "link".into();
+        link_row.action_kind = Some("unlink_symlink".into());
+        link_row.category = Some("injection".into());
+
+        let mut items = [dir_row, link_row];
+        let plan = Plan::capture_multi(
+            88,
+            "croli",
+            "Croli",
+            "croli",
+            f.path.join("backups"),
+            &mut items,
+        )
+        .unwrap();
+        let res = run(&plan, &plan.all_group_ids());
+        assert!(res.ok, "cleanup failed: {:?}", res.failure);
+        assert!(res.retained_files.is_empty(), "retained: {:?}", res.retained_files);
+        assert!(!app_data.exists());
+        assert!(fs::symlink_metadata(&injected_junction).is_err());
+        assert_eq!(res.links_removed, 2);
+        assert_eq!(fs::read(&secret).unwrap(), b"keep-me");
     }
 }

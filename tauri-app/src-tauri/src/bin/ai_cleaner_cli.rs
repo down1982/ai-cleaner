@@ -24,9 +24,9 @@ fn usage() {
          \tai-cleaner-cli scan-in-app <app-query> [--json]\n\
          \tai-cleaner-cli clean-in-app <app-query> [--categories cache,runtime] [--skip-cache-backup] [--confirm] [--json]\n\
          \tai-cleaner-cli scan-leftovers <profile>\n\
-         \tai-cleaner-cli clean-leftovers <profile> --confirm\n\
+         \tai-cleaner-cli clean-leftovers <profile> [--keep-sessions|--remove-sessions] --confirm\n\
          \tai-cleaner-cli export-sessions <app-query> --out <zip-path> [--stop-first]\n\
-         \tai-cleaner-cli uninstall-and-clean <app-id>... (--dry-run | --confirm) [--plan-token <token>] [--json]\n\
+         \tai-cleaner-cli uninstall-and-clean <app-id>... (--dry-run | --confirm) [--plan-token <token>] [--keep-sessions|--remove-sessions] [--json]\n\
          \tai-cleaner-cli list-backups [--json]\n\
          \tai-cleaner-cli verify <zip-path>\n\
          \tai-cleaner-cli restore <zip-path> [--out <dir>] [--only <filter>] [--in-place --confirm]\n\
@@ -200,6 +200,14 @@ fn cmd_scan(query: &str) -> Result<(), String> {
         println!("Launchd 任务: {} 个", jobs.len());
         for j in &jobs {
             println!("  {j}");
+        }
+    }
+    #[cfg(windows)]
+    if !app.install_location.is_empty() {
+        let procs = registry::find_running_win32_processes(&app.install_location);
+        println!("运行中进程: {} 个", procs.len());
+        for (pid, path) in &procs {
+            println!("  PID {pid} -> {path}");
         }
     }
 
@@ -590,10 +598,29 @@ fn cmd_export_sessions(query: &str, out_path: &Path, stop_first: bool) -> Result
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", windows))]
+fn select_cleanup_ids(
+    items: &[ai_cleaner_lib::model::Leftover],
+    plan: &clean::Plan,
+    keep_sessions: bool,
+) -> std::collections::BTreeSet<String> {
+    let mut selected = plan.all_group_ids();
+    if keep_sessions {
+        for item in items {
+            if item.category.as_deref() == Some("session") {
+                selected.remove(&item.id);
+            }
+        }
+    }
+    selected
+}
+
 fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
     let mut dry_run = false;
     let mut confirm = false;
     let mut json = false;
+    let mut keep_sessions = false;
+    let mut remove_sessions = false;
     let mut queries = Vec::new();
     let mut expected = None;
     let mut it = args.iter();
@@ -602,12 +629,17 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
             "--dry-run" if !dry_run => dry_run = true,
             "--confirm" if !confirm => confirm = true,
             "--json" if !json => json = true,
+            "--keep-sessions" if !keep_sessions => keep_sessions = true,
+            "--remove-sessions" if !remove_sessions => remove_sessions = true,
             "--plan-token" if expected.is_none() => {
                 expected = Some(it.next().ok_or("缺少预览令牌。")?);
             }
             q if !q.starts_with('-') && !q.trim().is_empty() => queries.push(q),
             _ => return Err(format!("未知或重复的参数：{arg}")),
         }
+    }
+    if keep_sessions && remove_sessions {
+        return Err("--keep-sessions 与 --remove-sessions 不能同时使用。".into());
     }
     if queries.is_empty()
         || dry_run == confirm
@@ -620,26 +652,33 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let inv = registry::list_installed(&rules::Catalog::baseline());
+        use ai_cleaner_lib::model::Install;
+        let catalog = rules::Catalog::baseline();
+        let inv = registry::list_installed(&catalog);
         let mut selected = Vec::new();
         for q in queries {
             let app = find_app(&inv.apps, q)?;
             require_exact(app, q)?;
             if !matches!(
                 app.install,
-                ai_cleaner_lib::model::Install::Managed { .. }
-                    | ai_cleaner_lib::model::Install::Npm { .. }
+                Install::Managed { .. }
+                    | Install::Npm { .. }
+                    | Install::Win32 { .. }
+                    | Install::Msix { .. }
             ) {
-                return Err(
-                    "此入口仅支持已识别的托管命令行包。其他 Windows 应用请使用桌面端。".into(),
-                );
+                return Err(format!("此安装来源暂不支持一键卸载：{}", app.install_type));
             }
             if selected.iter().any(|a: &&AppEntry| a.id == app.id) {
                 return Err("同一安装不能重复指定。".into());
             }
+            let source_ok = if matches!(app.install, Install::Managed { .. } | Install::Npm { .. }) {
+                inv.complete
+            } else {
+                inv.checked_source(&app.install)
+            };
             if confirm
                 && (!app.can_uninstall
-                    || !inv.complete
+                    || !source_ok
                     || expected.is_some_and(|t| t != &app.action_token))
             {
                 return Err("清单不完整，管理器未确认或预览已变化。未执行卸载。".into());
@@ -647,41 +686,266 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
             selected.push(app);
         }
         let mut reports = vec![];
+        let mut failed: Option<String> = None;
         for app in selected {
-            if confirm {
-                ai_cleaner_lib::uninstall_managed_cli(app)?;
-            }
-            let ready = app.can_uninstall && inv.complete;
-            let row = serde_json::json!({"appId":app.id,"source":app.install_type,"location":app.install_location,
-                "planToken":app.action_token,"canUninstall":ready,"dryRun":dry_run,"uninstalled":confirm,"sharedDataRetained":true});
-            if !json {
-                println!(
-                    "{} | {} | {} | 保留用户配置和共享数据",
-                    app.install_type,
-                    app.install_location,
+            match &app.install {
+                Install::Managed { .. } | Install::Npm { .. } => {
                     if confirm {
-                        "已卸载"
-                    } else if ready {
-                        "可经包管理器卸载"
-                    } else {
-                        "只读，未核实管理器或安装范围"
+                        if let Err(e) = ai_cleaner_lib::uninstall_managed_cli(app) {
+                            reports.push(serde_json::json!({"appId": app.id, "error": e}));
+                            failed = Some(e);
+                            break;
+                        }
                     }
-                );
+                    let ready = app.can_uninstall && inv.complete;
+                    let row = serde_json::json!({"appId":app.id,"source":app.install_type,"location":app.install_location,
+                        "planToken":app.action_token,"canUninstall":ready,"dryRun":dry_run,"uninstalled":confirm,"sharedDataRetained":true});
+                    if !json {
+                        println!(
+                            "{} | {} | {} | 保留用户配置和共享数据",
+                            app.install_type,
+                            app.install_location,
+                            if confirm {
+                                "已卸载"
+                            } else if ready {
+                                "可经包管理器卸载"
+                            } else {
+                                "只读，未核实管理器或安装范围"
+                            }
+                        );
+                    }
+                    reports.push(row);
+                }
+                Install::Win32 { .. } | Install::Msix { .. } => {
+                    if dry_run {
+                        let cfg = config::load();
+                        let scan_res = leftovers::scan(app, &cfg, true);
+                        let procs = if !app.install_location.is_empty() {
+                            registry::find_running_win32_processes(&app.install_location)
+                        } else {
+                            Vec::new()
+                        };
+                        let planned_items: Vec<_> = scan_res
+                            .items
+                            .iter()
+                            .filter(|i| {
+                                !(keep_sessions && i.category.as_deref() == Some("session"))
+                            })
+                            .collect();
+                        let ready = app.can_uninstall && inv.checked_source(&app.install);
+                        let row = serde_json::json!({
+                            "appId": app.id,
+                            "name": app.name,
+                            "source": app.install_type,
+                            "location": app.install_location,
+                            "planToken": app.action_token,
+                            "canUninstall": ready,
+                            "dryRun": true,
+                            "uninstalled": false,
+                            "keepSessions": keep_sessions,
+                            "runningProcesses": procs.len(),
+                            "plannedItems": planned_items.len(),
+                        });
+                        if !json {
+                            println!(
+                                "[Dry-Run] {} ({}) | {} | 进程 {} 个 | 预计扫描项 {} 项 | 会话策略: {}",
+                                app.name,
+                                app.id,
+                                app.install_type,
+                                procs.len(),
+                                planned_items.len(),
+                                if keep_sessions { "保留" } else { "归档后清理" }
+                            );
+                            for item in &planned_items {
+                                let action = item.action_kind.as_deref().unwrap_or("delete");
+                                let cat = item.category.as_deref().unwrap_or("-");
+                                println!(
+                                    "  [{:<14}] {:<10} {:>5} 文件 {:>10} B | {} | {}",
+                                    action, cat, item.file_count, item.size, item.owner, item.path
+                                );
+                            }
+                        }
+                        reports.push(row);
+                        continue;
+                    }
+
+                    let outcome: Result<serde_json::Value, String> = (|| {
+                        let _lock = ai_cleaner_lib::operation_lock()?;
+                        let fresh_inv = registry::list_installed(&catalog);
+                        let current = workflow::confirm(&fresh_inv, &app.id, &app.action_token)?;
+                        if !fresh_inv.checked_source(&current.install) || !current.can_uninstall {
+                            return Err("安装来源不完整或受保护，未执行卸载。".into());
+                        }
+                        if matches!(current.install, Install::Win32 { .. })
+                            && !current.install_location.is_empty()
+                        {
+                            let stopped =
+                                registry::stop_win32_processes(&current.install_location)?;
+                            if !json && stopped > 0 {
+                                println!("0. 已停止运行中的相关进程: {stopped} 个");
+                            }
+                        }
+                        if !json {
+                            println!(
+                                "1. 正在卸载应用本体: {} ({})",
+                                current.name, current.install_location
+                            );
+                        }
+                        registry::uninstall_windows_app(&current)?;
+
+                        let post_inventory = registry::list_installed(&catalog);
+                        if !post_inventory.checked_source(&current.install)
+                            || post_inventory
+                                .apps
+                                .iter()
+                                .any(|entry| entry.id == current.id)
+                        {
+                            return Err("卸载后仍检测到应用本体存在，已停止后续清理。".into());
+                        }
+                        if !json {
+                            println!("   应用本体已移除。");
+                            println!("2. 正在扫描残留与注入组件…");
+                        }
+
+                        let (scan_res, maybe_preview) =
+                            workflow::scan(&post_inventory, Some(&current), &current.id, 100)?;
+                        if !json {
+                            if let Some(notice) = &scan_res.notice {
+                                println!("   提示: {notice}");
+                            }
+                        }
+                        let scan_items = scan_res.items.clone();
+                        let Some(plan) = checked_cleanup(scan_res, maybe_preview)? else {
+                            return Ok(serde_json::json!({
+                                "appId": current.id,
+                                "name": current.name,
+                                "uninstalled": true,
+                                "cleanedItems": 0,
+                                "cleanedFiles": 0,
+                                "linksRemoved": 0,
+                                "freedBytes": 0,
+                                "keepSessions": keep_sessions,
+                            }));
+                        };
+                        let chosen = select_cleanup_ids(&scan_items, &plan, keep_sessions);
+                        if chosen.is_empty() {
+                            if !json {
+                                println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+                            }
+                            return Ok(serde_json::json!({
+                                "appId": current.id,
+                                "name": current.name,
+                                "uninstalled": true,
+                                "cleanedItems": 0,
+                                "cleanedFiles": 0,
+                                "linksRemoved": 0,
+                                "freedBytes": 0,
+                                "keepSessions": keep_sessions,
+                            }));
+                        }
+
+                        if !json {
+                            println!(
+                                "3. 正在归档至 AI Cleaner 自有目录、逐文件校验 SHA-256 并执行清理…"
+                            );
+                        }
+                        let control = transfer::Control::default();
+                        let mut progress = control.begin(101, |p| {
+                            if !json && p.done == p.total && p.total > 0 {
+                                println!("   阶段 [{}] 完成 ({}/{})", p.phase, p.done, p.total);
+                            }
+                        });
+                        let result = clean::run_checked(&plan, &chosen, &mut progress, || {
+                            let fresh = registry::list_installed(&catalog);
+                            if !workflow::can_clean(&fresh, &current.id, &plan.profile)
+                                || Path::new(&config::checked()?.backup_dir) != plan.dir
+                            {
+                                return Err("安装、共享状态或备份目录已变化，已中止清理。".into());
+                            }
+                            Ok(())
+                        });
+                        if !result.ok {
+                            let msg = result
+                                .failure
+                                .as_ref()
+                                .map(|f| format!("{}: {}", f.message, f.detail))
+                                .unwrap_or_else(|| "未知错误".into());
+                            return Err(format!("清理未完成：{msg}"));
+                        }
+
+                        if !json {
+                            println!("\n=== 卸载与归档清理报告 ===");
+                            if let Some(b) = &result.backup {
+                                println!("归档 ZIP (AI Cleaner 自有目录): {}", b.zip_path);
+                                println!(
+                                    "归档条目数: {} 个, ZIP 大小: {} bytes",
+                                    b.zip_entries, b.zip_size
+                                );
+                            }
+                            println!(
+                                "已处理项目: {} 项 | 已清理文件: {} 个 | 已移除软链: {} 个 | 释放空间: {} bytes",
+                                result.cleaned_items,
+                                result.cleaned_files,
+                                result.links_removed,
+                                result.freed_bytes
+                            );
+                            println!("受保护/只读保留项数量: {}", result.read_only_count);
+                            if !result.retained_files.is_empty() {
+                                println!("未移除的文件或目录 ({}):", result.retained_files.len());
+                                for f in &result.retained_files {
+                                    println!("  - {f}");
+                                }
+                            }
+                        }
+                        if !result.retained_files.is_empty() {
+                            return Err("卸载成功，部分残留未清理，请核对上述路径。".into());
+                        }
+                        Ok(serde_json::json!({
+                            "appId": current.id,
+                            "name": current.name,
+                            "uninstalled": true,
+                            "cleanedItems": result.cleaned_items,
+                            "cleanedFiles": result.cleaned_files,
+                            "linksRemoved": result.links_removed,
+                            "freedBytes": result.freed_bytes,
+                            "backupZip": result.backup.as_ref().map(|b| b.zip_path.clone()),
+                            "keepSessions": keep_sessions,
+                        }))
+                    })();
+
+                    match outcome {
+                        Ok(row) => reports.push(row),
+                        Err(e) => {
+                            reports.push(serde_json::json!({"appId": app.id, "error": e}));
+                            failed = Some(e);
+                            break;
+                        }
+                    }
+                }
+                _ => unreachable!(),
             }
-            reports.push(row);
         }
         if json {
-            println!("{}", serde_json::json!({"ok":true,"reports":reports}));
+            println!(
+                "{}",
+                serde_json::json!({"ok": failed.is_none(), "reports": reports})
+            );
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = json;
+        let _ = (json, keep_sessions, remove_sessions);
         Err("此平台尚未提供一键卸载。".into())
     }
     #[cfg(target_os = "macos")]
     {
+        if keep_sessions || remove_sessions {
+            return Err(
+                "macOS 一键卸载暂不支持 --keep-sessions / --remove-sessions，请使用 clean-leftovers 或应用内清理。"
+                    .into(),
+            );
+        }
         use ai_cleaner_lib::macos::{apps, oneclick, process};
         let inventory = registry::list_installed(&rules::Catalog::baseline());
         let mut batch = Vec::new();
@@ -809,7 +1073,7 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn checked_cleanup(
     scan: ai_cleaner_lib::model::ScanResult,
     mut preview: Option<workflow::Preview>,
@@ -819,6 +1083,12 @@ fn checked_cleanup(
         return workflow::Preview::take(&mut preview, id, workflow::Purpose::Cleanup).map(Some);
     }
     if let Some(reason) = scan.notice {
+        if reason == "此安装来源的残留仅供查看，不会删除文件。"
+            && scan.items.iter().all(|i| !i.selectable)
+        {
+            println!("无独立可清理数据目录，本体卸载已完成。");
+            return Ok(None);
+        }
         return Err(format!("未执行残留清理：{reason}"));
     }
     if scan.items.is_empty() {
@@ -848,31 +1118,61 @@ fn cmd_scan_leftovers(profile: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let app = leftovers::synthetic_windows_uninstalled_app(profile)
+            .ok_or_else(|| format!("暂不支持离线残留画像：{profile}"))?;
+        let cfg = config::load();
+        let scan_res = leftovers::scan(&app, &cfg, true);
+        println!("残留扫描 ({profile}) 共 {} 项:", scan_res.items.len());
+        for item in &scan_res.items {
+            let action = item.action_kind.as_deref().unwrap_or("delete");
+            println!(
+                "  [{:<14}] {:>5} 文件 {:>10} B | {} | {}",
+                action, item.file_count, item.size, item.owner, item.path
+            );
+        }
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
         let _ = profile;
-        Err("scan-leftovers 当前仅支持 macOS。".into())
+        Err("scan-leftovers 当前仅支持 macOS 与 Windows。".into())
     }
 }
 
-fn cmd_clean_leftovers(profile: &str, confirm: bool) -> Result<(), String> {
+fn cmd_clean_leftovers(
+    profile: &str,
+    confirm: bool,
+    keep_sessions: bool,
+) -> Result<(), String> {
     if !confirm {
         return Err("清理残留必须显式传入 --confirm 参数。".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(windows)]
     {
-        let app = ai_cleaner_lib::macos::leftovers::synthetic_uninstalled_app(profile)
+        let _lock = ai_cleaner_lib::operation_lock()?;
+        let app = leftovers::synthetic_windows_uninstalled_app(profile)
             .ok_or_else(|| format!("暂不支持离线残留画像：{profile}"))?;
         let catalog = rules::Catalog::baseline();
         let inventory = registry::list_installed(&catalog);
-        if inventory.apps.iter().any(|a| a.id == app.id) {
+        if inventory
+            .apps
+            .iter()
+            .any(|a| a.id == app.id || a.ai_profile.as_deref() == Some(profile))
+        {
             return Err(format!("{} 仍在安装中，请先卸载应用本体。", app.name));
         }
         let (scan_res, maybe_preview) = workflow::scan(&inventory, Some(&app), &app.id, 200)?;
+        let scan_items = scan_res.items.clone();
         let Some(plan) = checked_cleanup(scan_res, maybe_preview)? else {
             return Ok(());
         };
-        let selected = plan.all_group_ids();
+        let selected = select_cleanup_ids(&scan_items, &plan, keep_sessions);
+        if selected.is_empty() {
+            println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+            return Ok(());
+        }
         let control = transfer::Control::default();
         let mut progress = control.begin(201, |_| {});
         let result = clean::run_checked(&plan, &selected, &mut progress, || {
@@ -907,10 +1207,63 @@ fn cmd_clean_leftovers(profile: &str, confirm: bool) -> Result<(), String> {
         }
         return Ok(());
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = profile;
-        Err("clean-leftovers 当前仅支持 macOS。".into())
+        let app = ai_cleaner_lib::macos::leftovers::synthetic_uninstalled_app(profile)
+            .ok_or_else(|| format!("暂不支持离线残留画像：{profile}"))?;
+        let catalog = rules::Catalog::baseline();
+        let inventory = registry::list_installed(&catalog);
+        if inventory.apps.iter().any(|a| a.id == app.id) {
+            return Err(format!("{} 仍在安装中，请先卸载应用本体。", app.name));
+        }
+        let (scan_res, maybe_preview) = workflow::scan(&inventory, Some(&app), &app.id, 200)?;
+        let scan_items = scan_res.items.clone();
+        let Some(plan) = checked_cleanup(scan_res, maybe_preview)? else {
+            return Ok(());
+        };
+        let selected = select_cleanup_ids(&scan_items, &plan, keep_sessions);
+        if selected.is_empty() {
+            println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+            return Ok(());
+        }
+        let control = transfer::Control::default();
+        let mut progress = control.begin(201, |_| {});
+        let result = clean::run_checked(&plan, &selected, &mut progress, || {
+            let fresh = registry::list_installed(&catalog);
+            if !workflow::can_clean(&fresh, &app.id, &plan.profile)
+                || Path::new(&config::checked()?.backup_dir) != plan.dir
+            {
+                return Err("安装、共享状态或备份目录已变化，中止清理。".into());
+            }
+            Ok(())
+        });
+        if !result.ok {
+            let msg = result
+                .failure
+                .as_ref()
+                .map(|f| format!("{}: {}", f.message, f.detail))
+                .unwrap_or_else(|| "未知错误".into());
+            return Err(format!("残留清理失败：{msg}"));
+        }
+        println!(
+            "残留清理完成: 处理 {} 项, 清理文件 {} 个, 移除软链 {} 个",
+            result.cleaned_items, result.cleaned_files, result.links_removed
+        );
+        if let Some(b) = &result.backup {
+            println!("归档 ZIP: {}", b.zip_path);
+        }
+        for f in &result.retained_files {
+            println!("  保留未删: {f}");
+        }
+        if !result.retained_files.is_empty() {
+            return Err("部分残留未清理，请核对上述路径。".into());
+        }
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        let _ = (profile, keep_sessions);
+        Err("clean-leftovers 当前仅支持 macOS 与 Windows。".into())
     }
 }
 
@@ -1087,8 +1440,21 @@ fn run() -> Result<(), String> {
                 usage();
                 return Err("缺少应用画像名。".into());
             }
-            let confirm = args[2..].iter().any(|a| a == "--confirm");
-            cmd_clean_leftovers(&args[1], confirm)
+            let mut confirm = false;
+            let mut keep_sessions = false;
+            let mut remove_sessions = false;
+            for arg in &args[2..] {
+                match arg.as_str() {
+                    "--confirm" if !confirm => confirm = true,
+                    "--keep-sessions" if !keep_sessions => keep_sessions = true,
+                    "--remove-sessions" if !remove_sessions => remove_sessions = true,
+                    other => return Err(format!("未知或重复的参数：{other}")),
+                }
+            }
+            if keep_sessions && remove_sessions {
+                return Err("--keep-sessions 与 --remove-sessions 不能同时使用。".into());
+            }
+            cmd_clean_leftovers(&args[1], confirm, keep_sessions)
         }
         "export-sessions" => {
             if args.len() < 2 {
@@ -1225,5 +1591,72 @@ mod tests {
         assert_eq!(hub.name, "Unity Hub");
         assert!(require_exact(hub, "Unity").is_err());
         assert!(require_exact(hub, "Unity Hub").is_ok());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn keep_sessions_excludes_only_session_category_groups() {
+        let dir = std::env::temp_dir().join(format!(
+            "ai-cleaner-cli-session-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let data_dir = dir.join("app_data");
+        let sess_dir = dir.join("sessions");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&sess_dir).unwrap();
+        std::fs::write(data_dir.join("state.json"), b"{}").unwrap();
+        std::fs::write(sess_dir.join("chat.jsonl"), b"{}").unwrap();
+
+        let make_item = |id: &str, p: &Path, cat: &str| ai_cleaner_lib::model::Leftover {
+            id: id.into(),
+            kind: "dir".into(),
+            path: p.to_string_lossy().into_owned(),
+            dir_part: dir.to_string_lossy().into_owned(),
+            name_part: p.file_name().unwrap().to_string_lossy().into_owned(),
+            owner: cat.into(),
+            size: 2,
+            file_count: 1,
+            group: "ai".into(),
+            selectable: true,
+            default_selected: cat != "session",
+            backup: true,
+            link_target: None,
+            action_kind: Some("delete".into()),
+            category: Some(cat.into()),
+            archive_bucket: Some(cat.into()),
+            patch_target: None,
+            lineage_tag: None,
+            lineage_source: None,
+            lineage_detail: None,
+            title: None,
+            subtitle: None,
+            extra_paths: Vec::new(),
+            sqlite_adapter: None,
+            sqlite_row_id: None,
+        };
+        let mut items = [
+            make_item("item-0", &data_dir, "app_data"),
+            make_item("item-1", &sess_dir, "session"),
+        ];
+        let plan = clean::Plan::capture_multi(
+            1,
+            "croli",
+            "Croli",
+            "croli",
+            dir.join("backups"),
+            &mut items,
+        )
+        .unwrap();
+
+        let keep = select_cleanup_ids(&items, &plan, true);
+        assert!(keep.contains("item-0"));
+        assert!(!keep.contains("item-1"));
+
+        let remove = select_cleanup_ids(&items, &plan, false);
+        assert!(remove.contains("item-0"));
+        assert!(remove.contains("item-1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

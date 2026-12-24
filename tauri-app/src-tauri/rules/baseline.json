@@ -400,6 +400,16 @@
         "com.electron.goose",
         "com.block.goose"
       ]
+    },
+    {
+      "id": "croli",
+      "win32": [
+        {
+          "name": "Croli",
+          "publisher": "STARRYY PRIVATE LIMITED",
+          "version_suffix": true
+        }
+      ]
     }
   ]
 }

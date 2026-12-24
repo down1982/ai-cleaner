@@ -331,7 +331,10 @@ fn split_app_tokens(input: &str) -> Vec<String> {
 }
 
 fn is_excluded_non_ai(app_id: &str, bundle_id: Option<&str>, name_lower: &str) -> bool {
-    if name_lower == "ai cleaner" || app_id.contains("com.eyelocal.aicleaner") {
+    if name_lower == "ai cleaner"
+        || app_id.contains("com.eyelocal.aicleaner")
+        || name_lower.contains("noise cancel")
+    {
         return true;
     }
     if let Some(bid) = bundle_id {
@@ -955,6 +958,7 @@ mod tests {
             ("com.tiylabs.plume", "Plume", "TiyLabs"),
             ("org.godotengine.godot", "Godot", "Godot"),
             ("com.example.robot", "RobotControl", "Robotics"),
+            ("com.asus.audio", "AI Noise Cancelation Audio Software", "ASUSTeK"),
         ] {
             let entry = make_mac(bid, name, publisher);
             assert_eq!(
@@ -963,5 +967,31 @@ mod tests {
                 "unexpected false positive for {bid} / {name}"
             );
         }
+
+        let croli = AppEntry {
+            id: r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\c5d7013e\系统 · 64 位".into(),
+            name: "Croli 0.0.24 (所有用户)".into(),
+            publisher: "STARRYY PRIVATE LIMITED".into(),
+            version: "0.0.24".into(),
+            install_date: String::new(),
+            size_kb: 0,
+            install_location: r"C:\Program Files\Croli".into(),
+            install_type: "系统 · 64 位".into(),
+            uninstall_string: String::new(),
+            icon_source: None,
+            action_token: String::new(),
+            backup_profile: None,
+            ai_profile: None,
+            kind: "app".into(),
+            has_npm: false,
+            can_uninstall: true,
+            install: Install::Win32 {
+                branch: crate::model::RegistryBranch::Machine64,
+                subkey: "c5d7013e".into(),
+                msi: false,
+            },
+            data_profile: None,
+        };
+        assert_eq!(catalog.identify(&croli), Some("croli"));
     }
 }

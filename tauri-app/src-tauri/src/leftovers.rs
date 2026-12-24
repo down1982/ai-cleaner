@@ -56,6 +56,320 @@ pub(crate) fn is_directory(name: &str) -> bool {
     matches!(name, "sessions" | "archived_sessions" | "projects")
 }
 
+#[cfg(windows)]
+pub fn windows_deep_profile(app: &AppEntry) -> Option<&'static str> {
+    match app.ai_profile.as_deref() {
+        Some("croli") => Some("croli"),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn windows_deep_profile(_app: &AppEntry) -> Option<&'static str> {
+    None
+}
+
+#[cfg(windows)]
+pub fn synthetic_windows_uninstalled_app(profile: &str) -> Option<AppEntry> {
+    match profile.trim().to_ascii_lowercase().as_str() {
+        "croli" => Some(AppEntry {
+            id: "win-leftover|croli".into(),
+            name: "Croli".into(),
+            publisher: "STARRYY PRIVATE LIMITED".into(),
+            version: String::new(),
+            install_date: String::new(),
+            size_kb: 0,
+            install_location: String::new(),
+            install_type: "已卸载残留".into(),
+            uninstall_string: String::new(),
+            icon_source: None,
+            action_token: String::new(),
+            backup_profile: None,
+            ai_profile: Some("croli".into()),
+            kind: "app".into(),
+            has_npm: false,
+            can_uninstall: false,
+            install: crate::model::Install::Other,
+            data_profile: Some("croli".into()),
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) fn strip_win32_display_suffix(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    loop {
+        let trimmed = s.trim_end();
+        if let Some(open) = trimmed.rfind('(') {
+            if trimmed.ends_with(')') && open > 0 {
+                s = trimmed[..open].trim_end().to_string();
+                continue;
+            }
+        }
+        break;
+    }
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() >= 2 {
+        let last = parts.last().copied().unwrap_or_default();
+        let ver = last.strip_prefix('v').unwrap_or(last);
+        if ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && ver.contains('.')
+            && ver
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return parts[..parts.len() - 1].join(" ");
+        }
+    }
+    s
+}
+
+fn dir_stats(root: &Path) -> (u64, u64) {
+    const MAX_ENTRIES: usize = 200_000;
+    let mut stack = vec![root.to_path_buf()];
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_ENTRIES {
+                return (bytes, files);
+            }
+            let p = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if is_link(&meta) {
+                continue;
+            }
+            if meta.is_file() {
+                bytes = bytes.saturating_add(meta.len());
+                files = files.saturating_add(1);
+            } else if meta.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    (bytes, files)
+}
+
+#[cfg(windows)]
+fn normalize_win_path_lower(p: &Path) -> String {
+    let raw = p.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped.replace('/', "\\").to_ascii_lowercase()
+}
+
+#[cfg(windows)]
+fn collect_windows_croli(
+    items: &mut Vec<Leftover>,
+    seen: &mut BTreeSet<String>,
+    authorized: bool,
+) {
+    let Some(home) = env_dir("USERPROFILE").filter(|d| d.is_absolute()) else {
+        return;
+    };
+    let appdata = env_dir("APPDATA").filter(|d| d.is_absolute());
+    let local = env_dir("LOCALAPPDATA").filter(|d| d.is_absolute());
+
+    let mut push_dir = |path: PathBuf, owner: &str, category: &str, bucket: &str| {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return;
+        };
+        let key = path.to_string_lossy().to_lowercase();
+        if !seen.insert(key) {
+            return;
+        }
+        let link = is_link(&meta);
+        let selectable = authorized && !link && (meta.is_dir() || meta.is_file());
+        let (size, file_count) = if link {
+            (0, 0)
+        } else if meta.is_file() {
+            (meta.len(), 1)
+        } else if meta.is_dir() {
+            dir_stats(&path)
+        } else {
+            (0, 0)
+        };
+        let (dir_part, name_part) = split_path(&path);
+        items.push(Leftover {
+            id: format!("item-{}", items.len()),
+            kind: if link {
+                "link"
+            } else if meta.is_dir() {
+                "dir"
+            } else {
+                "file"
+            }
+            .into(),
+            path: path.to_string_lossy().into_owned(),
+            dir_part,
+            name_part,
+            owner: owner.into(),
+            size,
+            file_count,
+            group: "ai".into(),
+            selectable,
+            default_selected: selectable,
+            backup: selectable,
+            link_target: None,
+            action_kind: Some("delete".into()),
+            category: Some(category.into()),
+            archive_bucket: Some(bucket.into()),
+            patch_target: None,
+            lineage_tag: None,
+            lineage_source: None,
+            lineage_detail: None,
+            title: None,
+            subtitle: None,
+            extra_paths: Vec::new(),
+            sqlite_adapter: None,
+            sqlite_row_id: None,
+        });
+    };
+
+    if let Some(roaming) = &appdata {
+        push_dir(roaming.join("Croli"), "Croli 应用数据", "app_data", "croli-roaming");
+    }
+    if let Some(loc) = &local {
+        push_dir(loc.join("Croli"), "Croli 本地缓存", "cache", "croli-local");
+        push_dir(loc.join("app.croli"), "Croli 本地状态", "cache", "croli-local-app");
+        push_dir(loc.join("croli-updater"), "Croli 更新缓存", "cache", "croli-updater");
+    }
+    let croli_home = home.join(".croli");
+    push_dir(croli_home.clone(), "Croli 主目录数据", "app_data", "croli-home");
+
+    // Detect cross-agent skill junctions/symlinks injected by Croli into other AI tools.
+    let mut target_roots = vec![normalize_win_path_lower(&croli_home)];
+    if let Some(roaming) = &appdata {
+        target_roots.push(normalize_win_path_lower(&roaming.join("Croli")));
+    }
+    let skill_dirs = [
+        ("Codex", home.join(".codex").join("skills")),
+        ("Claude Code", home.join(".claude").join("skills")),
+        ("Antigravity", home.join(".gemini").join("config").join("skills")),
+        ("共享层", home.join(".agents").join("skills")),
+    ];
+    for (agent_name, skill_dir) in skill_dirs {
+        let Ok(entries) = fs::read_dir(&skill_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if !is_link(&meta) {
+                continue;
+            }
+            let Ok(raw_target) = fs::read_link(&p) else {
+                continue;
+            };
+            let norm_target = normalize_win_path_lower(&raw_target);
+            let points_to_croli = target_roots.iter().any(|root| {
+                norm_target == *root
+                    || norm_target
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.starts_with('\\'))
+            });
+            if !points_to_croli {
+                continue;
+            }
+            let key = p.to_string_lossy().to_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            let (dir_part, name_part) = split_path(&p);
+            items.push(Leftover {
+                id: format!("item-{}", items.len()),
+                kind: "link".into(),
+                path: p.to_string_lossy().into_owned(),
+                dir_part,
+                name_part,
+                owner: format!("{agent_name} 注入技能软链"),
+                size: 0,
+                file_count: 1,
+                group: "ai".into(),
+                selectable: authorized,
+                default_selected: authorized,
+                backup: authorized,
+                link_target: Some(raw_target.to_string_lossy().into_owned()),
+                action_kind: Some("unlink_symlink".into()),
+                category: Some("injection".into()),
+                archive_bucket: Some("croli-links".into()),
+                patch_target: None,
+                lineage_tag: Some("symlink".into()),
+                lineage_source: Some("croli".into()),
+                lineage_detail: Some("由 Croli 注入到其他 Agent 的技能目录联接".into()),
+                title: None,
+                subtitle: None,
+                extra_paths: Vec::new(),
+                sqlite_adapter: None,
+                sqlite_row_id: None,
+            });
+        }
+    }
+
+    // Optional Croli-hosted Claude Code session buckets under ~/.claude/projects.
+    // Categorized as "session" and default_selected = false so users explicitly choose
+    // whether to keep or remove conversation history (CLI: --keep-sessions / --remove-sessions).
+    let claude_projects = home.join(".claude").join("projects");
+    if let Ok(entries) = fs::read_dir(&claude_projects) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let is_croli_bucket = name.ends_with("-croli") || name.contains("-croliprojects-");
+            if !is_croli_bucket {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            let link = is_link(&meta);
+            if link || !meta.is_dir() {
+                continue;
+            }
+            let key = p.to_string_lossy().to_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            let (size, file_count) = dir_stats(&p);
+            let (dir_part, name_part) = split_path(&p);
+            items.push(Leftover {
+                id: format!("item-{}", items.len()),
+                kind: "dir".into(),
+                path: p.to_string_lossy().into_owned(),
+                dir_part,
+                name_part,
+                owner: "Croli 托管对话会话".into(),
+                size,
+                file_count,
+                group: "ai".into(),
+                selectable: authorized,
+                default_selected: false,
+                backup: authorized,
+                link_target: None,
+                action_kind: Some("delete".into()),
+                category: Some("session".into()),
+                archive_bucket: Some("croli-sessions".into()),
+                patch_target: None,
+                lineage_tag: Some("orphan".into()),
+                lineage_source: Some("croli".into()),
+                lineage_detail: Some("由 Croli 驱动 Claude Code 产生的对话历史，可选择保留或归档后清理".into()),
+                title: None,
+                subtitle: None,
+                extra_paths: Vec::new(),
+                sqlite_adapter: None,
+                sqlite_row_id: None,
+            });
+        }
+    }
+}
+
 pub(crate) fn local_items(profile: &str) -> &'static [(&'static str, &'static str, bool)] {
     match profile {
         "codex" => &[
@@ -114,6 +428,10 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
     let mut items = Vec::new();
     let mut seen = BTreeSet::new();
     let mut notice = None;
+    #[cfg(windows)]
+    if !backup_only && windows_deep_profile(app) == Some("croli") {
+        collect_windows_croli(&mut items, &mut seen, authorized);
+    }
     let mut add = |path: &Path, owner: &str, supported: bool, allowed: bool| {
         let Ok(meta) = fs::symlink_metadata(path) else {
             return;
@@ -128,8 +446,12 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
         if !(meta.is_file() || meta.is_dir()) {
             selectable = false;
         }
-        let (size, file_count) = if meta.is_file() && !link {
+        let (size, file_count) = if link {
+            (0, 0)
+        } else if meta.is_file() {
             (meta.len(), 1)
+        } else if meta.is_dir() {
+            dir_stats(path)
         } else {
             (0, 0)
         };
@@ -228,13 +550,18 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
         }
     }
     #[cfg(windows)]
-    if !backup_only
-        && config.scan_hidden
-        && !app.name.is_empty()
-        && app.name != "."
-        && app.name != ".."
-        && !app.name.chars().any(|c| matches!(c, '/' | '\\' | ':'))
-    {
+    if !backup_only && config.scan_hidden {
+        let cleaned_name = strip_win32_display_suffix(&app.name);
+        let mut candidates = BTreeSet::new();
+        for cand in [app.name.trim(), cleaned_name.trim()] {
+            if !cand.is_empty()
+                && cand != "."
+                && cand != ".."
+                && !cand.chars().any(|c| matches!(c, '/' | '\\' | ':'))
+            {
+                candidates.insert(cand.to_string());
+            }
+        }
         for root in [
             env_dir("LOCALAPPDATA"),
             env_dir("APPDATA"),
@@ -243,7 +570,9 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
         .into_iter()
         .flatten()
         {
-            add(&root.join(&app.name), "应用数据", false, false);
+            for cand in &candidates {
+                add(&root.join(cand), "应用数据", false, false);
+            }
         }
     }
     ScanResult {
@@ -258,5 +587,19 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
         zip_name: String::new(),
         backup_before_delete: true,
         symlink_guard: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_win32_display_version_and_scope_suffixes() {
+        assert_eq!(strip_win32_display_suffix("Croli 0.0.24 (所有用户)"), "Croli");
+        assert_eq!(strip_win32_display_suffix("KiroCrew 0.15.0-rc.5"), "KiroCrew");
+        assert_eq!(strip_win32_display_suffix("Antigravity 2.43.1"), "Antigravity");
+        assert_eq!(strip_win32_display_suffix("DeepSeek Harness"), "DeepSeek Harness");
+        assert_eq!(strip_win32_display_suffix("Warp (x64)"), "Warp");
     }
 }
