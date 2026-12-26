@@ -379,7 +379,10 @@ fn identify_heuristic(app: &AppEntry) -> Option<&'static str> {
     }
 
     let tokens = split_app_tokens(&app.name);
-    if tokens.iter().any(|tok| AI_NAME_TOKENS.contains(&tok.as_str())) {
+    if tokens
+        .iter()
+        .any(|tok| AI_NAME_TOKENS.contains(&tok.as_str()))
+    {
         return Some("detected-ai");
     }
 
@@ -397,9 +400,7 @@ fn identify_heuristic(app: &AppEntry) -> Option<&'static str> {
     }
 
     let publisher_lower = app.publisher.trim().to_ascii_lowercase();
-    if !publisher_lower.is_empty()
-        && AI_PUBLISHERS.iter().any(|p| publisher_lower.contains(p))
-    {
+    if !publisher_lower.is_empty() && AI_PUBLISHERS.iter().any(|p| publisher_lower.contains(p)) {
         return Some("detected-ai");
     }
 
@@ -422,31 +423,31 @@ impl Updates {
         }
         #[cfg(windows)]
         {
-        if option_env!("AICLEANER_RULES_OFFLINE") == Some("1") {
-            return None;
-        }
-        let deployment: Deployment = serde_json::from_str(PRODUCTION).ok()?;
-        let (base, public_key) = match (
-            option_env!("AICLEANER_RULES_BASE_URL"),
-            option_env!("AICLEANER_RULES_PUBLIC_KEY"),
-        ) {
-            (Some(base), Some(key)) => (base, key),
-            (None, None) => (&*deployment.base_url, &*deployment.public_key),
-            _ => return None,
-        };
-        let base = base.trim_end_matches('/');
-        let key = VerifyingKey::from_bytes(&from_hex(public_key).ok()?).ok()?;
-        if !base.starts_with("https://") || base.contains(['?', '#', '@', '\\']) {
-            return None;
-        }
-        let dir = util::env_dir("LOCALAPPDATA")?
-            .join("AICleaner")
-            .join("rules-v1");
-        Some(Self {
-            base: base.into(),
-            key,
-            dir,
-        })
+            if option_env!("AICLEANER_RULES_OFFLINE") == Some("1") {
+                return None;
+            }
+            let deployment: Deployment = serde_json::from_str(PRODUCTION).ok()?;
+            let (base, public_key) = match (
+                option_env!("AICLEANER_RULES_BASE_URL"),
+                option_env!("AICLEANER_RULES_PUBLIC_KEY"),
+            ) {
+                (Some(base), Some(key)) => (base, key),
+                (None, None) => (&*deployment.base_url, &*deployment.public_key),
+                _ => return None,
+            };
+            let base = base.trim_end_matches('/');
+            let key = VerifyingKey::from_bytes(&from_hex(public_key).ok()?).ok()?;
+            if !base.starts_with("https://") || base.contains(['?', '#', '@', '\\']) {
+                return None;
+            }
+            let dir = util::env_dir("LOCALAPPDATA")?
+                .join("AICleaner")
+                .join("rules-v1");
+            Some(Self {
+                base: base.into(),
+                key,
+                dir,
+            })
         }
     }
 
@@ -862,7 +863,11 @@ mod tests {
             ("com.anthropic.claudefordesktop", "Claude", "claude"),
             ("com.openai.codex", "ChatGPT", "codex"),
             ("com.ccswitch.desktop", "CC Switch", "cc-switch"),
-            ("com.jlcodes.cockpit-tools", "Cockpit Tools", "cockpit-tools"),
+            (
+                "com.jlcodes.cockpit-tools",
+                "Cockpit Tools",
+                "cockpit-tools",
+            ),
             ("com.tencent.workbuddy.mac", "WorkBuddy", "workbuddy"),
             ("com.t3tools.t3code", "T3 Code (Nightly)", "t3-code"),
             ("com.javis.tokenmonitor", "Token Monitor", "token-monitor"),
@@ -958,7 +963,11 @@ mod tests {
             ("com.tiylabs.plume", "Plume", "TiyLabs"),
             ("org.godotengine.godot", "Godot", "Godot"),
             ("com.example.robot", "RobotControl", "Robotics"),
-            ("com.asus.audio", "AI Noise Cancelation Audio Software", "ASUSTeK"),
+            (
+                "com.asus.audio",
+                "AI Noise Cancelation Audio Software",
+                "ASUSTeK",
+            ),
         ] {
             let entry = make_mac(bid, name, publisher);
             assert_eq!(

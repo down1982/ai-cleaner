@@ -307,10 +307,7 @@ fn relative_entry_v2(entry: &str) -> io::Result<&str> {
     let relative = entry
         .strip_prefix("files/")
         .ok_or_else(|| invalid("归档条目不在 files 目录中。"))?;
-    if relative.is_empty()
-        || !relative.split('/').all(safe_component)
-        || relative.len() > 32_000
-    {
+    if relative.is_empty() || !relative.split('/').all(safe_component) || relative.len() > 32_000 {
         return Err(invalid("归档包含无效的相对路径。"));
     }
     Ok(relative)
@@ -586,10 +583,7 @@ fn ensure_safe_ancestors(path: &Path) -> io::Result<()> {
                 }
                 #[cfg(not(windows))]
                 if m.file_type().is_symlink() {
-                    return Err(invalid(format!(
-                        "路径含符号链接：{}",
-                        ancestor.display()
-                    )));
+                    return Err(invalid(format!("路径含符号链接：{}", ancestor.display())));
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -760,9 +754,7 @@ pub fn restore_standalone_zip(
         .clone()
         .unwrap_or_else(|| manifest.app.clone());
     let mut backups_created = Vec::new();
-    let target_dir;
-
-    if in_place {
+    let target_dir = if in_place {
         if schema != 2 {
             return Err(invalid("仅支持从 schema 2 归档执行 --in-place 原位恢复。"));
         }
@@ -801,7 +793,10 @@ pub fn restore_standalone_zip(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| invalid("原文件名无效。"))?;
-            let temp_path = parent.join(format!(".{file_name}.ai-cleaner-restore.{}", std::process::id()));
+            let temp_path = parent.join(format!(
+                ".{file_name}.ai-cleaner-restore.{}",
+                std::process::id()
+            ));
             if temp_path.try_exists()? {
                 let _ = fs::remove_file(&temp_path);
             }
@@ -821,7 +816,7 @@ pub fn restore_standalone_zip(
             }
         }
         restore_progress.commit()?;
-        target_dir = None;
+        None
     } else {
         let dest = dest_dir.ok_or_else(|| invalid("未指定恢复输出目录。"))?;
         ensure_safe_ancestors(dest)?;
@@ -837,8 +832,8 @@ pub fn restore_standalone_zip(
             matched_bytes,
             &mut restore_progress,
         )?;
-        target_dir = Some(restored_path);
-    }
+        Some(restored_path)
+    };
 
     Ok(RestoreReport {
         zip_path: zip_path.to_string_lossy().into_owned(),
@@ -1009,8 +1004,14 @@ mod tests {
         let folder = PathBuf::from(recovered.recovered_dir.unwrap());
         assert!(folder.starts_with(&plan.dir));
         assert_eq!(
-            fs::read_to_string(folder.join("sessions").join("2026").join("12").join("会话记录.jsonl"))
-                .unwrap(),
+            fs::read_to_string(
+                folder
+                    .join("sessions")
+                    .join("2026")
+                    .join("12")
+                    .join("会话记录.jsonl")
+            )
+            .unwrap(),
             "示例内容"
         );
         assert_eq!(
@@ -1143,7 +1144,9 @@ mod tests {
         let fixture = Fixture::new();
         let (plan, original) = fixture_backup(&fixture.path);
         assert!(validate_destination(Path::new("backups")).is_err());
-        assert!(validate_destination(&fixture.path.join("folder").join("..").join("other")).is_err());
+        assert!(
+            validate_destination(&fixture.path.join("folder").join("..").join("other")).is_err()
+        );
         let link = fixture.path.join("junction");
         #[cfg(windows)]
         {
@@ -1251,13 +1254,24 @@ mod tests {
     fn universal_multi_root_archiving_handles_arbitrary_locations_symlinks_and_patches() {
         let fixture = Fixture::new();
         let home_sim = fixture.path.join("home");
-        let app_support = home_sim.join("Library").join("Application Support").join("orca");
+        let app_support = home_sim
+            .join("Library")
+            .join("Application Support")
+            .join("orca");
         let dot_orca_bots = home_sim.join(".orca").join("bots").join("bot");
         let skills_dir = home_sim.join(".agents").join("skills").join("orca-cli");
         let codex_hooks = home_sim.join(".codex").join("hooks.json");
         let bin_dir = fixture.path.join("usr-local-bin");
-        let target_bin = fixture.path.join("Applications").join("Orca.app").join("orca");
-        let backups_dir = home_sim.join("Library").join("Application Support").join("AI Cleaner").join("Backups");
+        let target_bin = fixture
+            .path
+            .join("Applications")
+            .join("Orca.app")
+            .join("orca");
+        let backups_dir = home_sim
+            .join("Library")
+            .join("Application Support")
+            .join("AI Cleaner")
+            .join("Backups");
 
         fs::create_dir_all(&app_support).unwrap();
         fs::create_dir_all(&dot_orca_bots).unwrap();
@@ -1388,7 +1402,15 @@ mod tests {
 
         let backups_dir = fixture.path.join("backups");
         let mut items = vec![item1, item2];
-        let plan = Plan::capture_multi(88, "app|test", "TestApp", "testapp", backups_dir, &mut items).unwrap();
+        let plan = Plan::capture_multi(
+            88,
+            "app|test",
+            "TestApp",
+            "testapp",
+            backups_dir,
+            &mut items,
+        )
+        .unwrap();
         let info = save_only(&plan).unwrap();
         (PathBuf::from(info.zip_path), db, hooks)
     }
@@ -1404,7 +1426,10 @@ mod tests {
         assert_eq!(report.restored_files, 2);
         assert!(!report.in_place);
         let target = PathBuf::from(report.target_dir.unwrap());
-        assert_eq!(fs::read(target.join("sessions/app/session.db")).unwrap(), b"session-db-v2");
+        assert_eq!(
+            fs::read(target.join("sessions/app/session.db")).unwrap(),
+            b"session-db-v2"
+        );
         assert_eq!(
             fs::read(target.join("injected/codex/hooks.json")).unwrap(),
             br#"{"hooks":{"orca":true}}"#
@@ -1416,7 +1441,8 @@ mod tests {
         let fixture = Fixture::new();
         let (zip_path, _, _) = build_sample_v2_archive(&fixture);
         let out_dir = fixture.path.join("restored-only");
-        let report = restore_standalone_zip(&zip_path, Some(&out_dir), Some("hooks.json"), false).unwrap();
+        let report =
+            restore_standalone_zip(&zip_path, Some(&out_dir), Some("hooks.json"), false).unwrap();
         assert_eq!(report.verified_files, 2);
         assert_eq!(report.restored_files, 1);
         assert_eq!(report.skipped_files.len(), 1);
@@ -1437,7 +1463,10 @@ mod tests {
         assert_eq!(report.restored_files, 2);
         assert_eq!(report.backups_created.len(), 1);
         assert_eq!(fs::read(&db_path).unwrap(), b"session-db-v2");
-        assert_eq!(fs::read(&hooks_path).unwrap(), br#"{"hooks":{"orca":true}}"#);
+        assert_eq!(
+            fs::read(&hooks_path).unwrap(),
+            br#"{"hooks":{"orca":true}}"#
+        );
         let backup_file = PathBuf::from(&report.backups_created[0]);
         assert_eq!(fs::read(backup_file).unwrap(), br#"{"hooks":{}}"#);
     }
@@ -1458,7 +1487,8 @@ mod tests {
             "created": "2026-12-16T10:00:00+08:00",
             "files": [{"entry": "files/a.txt", "size": 8, "sha256": "0".repeat(64), "originalPath": fixture.path.join("out.txt")}]
         });
-        zip.write_all(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+        zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
         zip.finish().unwrap();
 
         let out_dir = fixture.path.join("out");
@@ -1485,7 +1515,8 @@ mod tests {
         assert_eq!(all.total, 2);
         assert_eq!(all.matched, 2);
 
-        let filtered = list_entries(&backup_dir, &rec.name, &rec.token, Some("hooks.json")).unwrap();
+        let filtered =
+            list_entries(&backup_dir, &rec.name, &rec.token, Some("hooks.json")).unwrap();
         assert_eq!(filtered.matched, 1);
         assert!(filtered.entries[0].entry.contains("hooks.json"));
 
@@ -1495,12 +1526,21 @@ mod tests {
 
         // Valid token restores filtered entry in-place with pre-restore backup
         fs::write(&hooks_path, br#"{"hooks":{"changed":true}}"#).unwrap();
-        let report =
-            restore_record(&backup_dir, &rec.name, &rec.token, None, Some("hooks.json"), true)
-                .unwrap();
+        let report = restore_record(
+            &backup_dir,
+            &rec.name,
+            &rec.token,
+            None,
+            Some("hooks.json"),
+            true,
+        )
+        .unwrap();
         assert_eq!(report.restored_files, 1);
         assert_eq!(report.backups_created.len(), 1);
-        assert_eq!(fs::read(&hooks_path).unwrap(), br#"{"hooks":{"orca":true}}"#);
+        assert_eq!(
+            fs::read(&hooks_path).unwrap(),
+            br#"{"hooks":{"orca":true}}"#
+        );
         assert!(db_path.is_file());
     }
 }

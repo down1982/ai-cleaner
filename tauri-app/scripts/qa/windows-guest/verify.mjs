@@ -645,6 +645,11 @@ await runCase('npm',async()=>{
   const eligible=await a.js('ui.preview.result.items.filter(i=>i.selectable).map(i=>i.namePart)');
   assert.deepEqual(eligible,['sessions','archived_sessions','history.jsonl','config.toml']);
   assert.ok(await a.js("ui.preview.result.items.every(i=>!['auth.json','models_cache.json'].includes(i.namePart)||(!i.selectable&&!i.backup))"));
+  const defaults=await a.js("ui.preview.result.items.filter(item=>ui.preview.selected.has(item.id)).map(i=>i.namePart)");
+  assert.deepEqual(defaults,['config.toml']);
+  assert.ok(await a.js("ui.preview.result.items.filter(i=>i.category==='session'&&i.backup&&!i.defaultSelected).length===3"));
+  record('session-defaults',{selected:defaults,kept:3});
+  await shot(a,'session-defaults');
   const held=guest('lock','-Target',join(root,'config.toml')).then(result=>({result}),error=>({error}));
   try {
     for(let i=0;i<160&&!(await exists(join(base,'locked')));i++)await pause(100);
@@ -668,6 +673,9 @@ await runCase('npm',async()=>{
   await a.until("ui.view==='preview'&&!ui.busy");
   const configIndex=await a.js("ui.preview.result.items.findIndex(x=>x.namePart==='config.toml')");
   assert.ok(configIndex>=0);
+  assert.ok(await a.js("ui.preview.selected.size===1&&ui.preview.selected.has(ui.preview.result.items["+configIndex+"].id)"));
+  await a.click('#select-all');
+  assert.equal(await a.js('ui.preview.selected.size'),4);
   await a.click('[data-item="'+configIndex+'"]');
   assert.equal(await a.js("$('#commit').textContent"),'备份并清理 3 项');
   const selectedRows=await a.js('ui.preview.result.items.filter(x=>ui.preview.selected.has(x.id))');

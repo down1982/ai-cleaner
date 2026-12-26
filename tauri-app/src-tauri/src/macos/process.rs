@@ -65,7 +65,10 @@ fn command_matches_app(cmd: &str, bundle_id: &str, app_path: &Path) -> bool {
     false
 }
 
-pub fn find_running_processes(bundle_id: &str, app_path: &Path) -> Result<Vec<RunningProcess>, String> {
+pub fn find_running_processes(
+    bundle_id: &str,
+    app_path: &Path,
+) -> Result<Vec<RunningProcess>, String> {
     let output = system::probe(
         Command::new("/bin/ps").args(["-axww", "-o", "pid=,comm="]),
         Duration::from_secs(5),
@@ -269,7 +272,8 @@ pub(super) fn verified_bundle(app: &AppEntry) -> Result<(&str, &Path), String> {
     {
         return Err("应用路径不在受支持的 Applications 目录中。".into());
     }
-    let meta = fs::symlink_metadata(app_path).map_err(|_| "应用包已不存在，请刷新列表。".to_string())?;
+    let meta =
+        fs::symlink_metadata(app_path).map_err(|_| "应用包已不存在，请刷新列表。".to_string())?;
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return Err("应用路径不是有效的 .app 目录。".into());
     }

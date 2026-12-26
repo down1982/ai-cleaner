@@ -251,10 +251,7 @@ fn check_path(path: &Path) -> io::Result<()> {
         for ancestor in path.ancestors() {
             let m = fs::symlink_metadata(ancestor)?;
             if m.file_type().is_symlink() {
-                return Err(invalid(format!(
-                    "路径含符号链接：{}",
-                    ancestor.display()
-                )));
+                return Err(invalid(format!("路径含符号链接：{}", ancestor.display())));
             }
         }
     }
@@ -443,7 +440,8 @@ fn snapshot_multi_target(
 
     if is_link_meta(&top_meta) {
         let link_target = fs::read_link(target)?;
-        walk.internal_symlinks.push((target.to_path_buf(), link_target));
+        walk.internal_symlinks
+            .push((target.to_path_buf(), link_target));
         return Ok(walk);
     }
 
@@ -479,11 +477,14 @@ fn snapshot_multi_target(
         .ok_or_else(|| invalid("目录名无法编码。"))?
         .to_string();
     let mut prefix_slot = format!("{bucket}/{root_name}");
-    if used_entries
-        .iter()
-        .any(|existing| existing.starts_with(&format!("files/{}/", prefix_slot.to_ascii_lowercase())))
-    {
-        if let Some(parent_name) = target.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()) {
+    if used_entries.iter().any(|existing| {
+        existing.starts_with(&format!("files/{}/", prefix_slot.to_ascii_lowercase()))
+    }) {
+        if let Some(parent_name) = target
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+        {
             prefix_slot = format!("{bucket}/{parent_name}/{root_name}");
         }
     }
@@ -544,7 +545,7 @@ fn snapshot_multi_target(
     walk.files.sort_by(|a, b| a.entry.cmp(&b.entry));
     // Deepest subdirectories first for bottom-up cleanup.
     walk.cleanup_dirs
-        .sort_by(|a, b| b.components().count().cmp(&a.components().count()));
+        .sort_by_key(|path| std::cmp::Reverse(path.components().count()));
     Ok(walk)
 }
 
@@ -638,18 +639,12 @@ impl Plan {
                 .as_deref()
                 .unwrap_or("misc")
                 .trim_matches('/');
-            let category = item
-                .category
-                .as_deref()
-                .unwrap_or("app_data")
-                .to_string();
+            let category = item.category.as_deref().unwrap_or("app_data").to_string();
             let action_kind = item.action_kind.as_deref().unwrap_or("delete");
 
             match action_kind {
                 "unlink_symlink" => {
-                    let parent = path
-                        .parent()
-                        .ok_or_else(|| invalid("无效的软链路径。"))?;
+                    let parent = path.parent().ok_or_else(|| invalid("无效的软链路径。"))?;
                     check_path(parent)?;
                     let meta = fs::symlink_metadata(&path)?;
                     if !is_link_meta(&meta) {
@@ -791,7 +786,7 @@ impl Plan {
                     }
                     walk.files.sort_by(|a, b| a.entry.cmp(&b.entry));
                     walk.cleanup_dirs
-                        .sort_by(|a, b| b.components().count().cmp(&a.components().count()));
+                        .sort_by_key(|path| std::cmp::Reverse(path.components().count()));
                     let total_objects = walk.files.len()
                         + walk.internal_symlinks.len()
                         + walk.ephemeral_specials.len()
@@ -876,7 +871,11 @@ impl Plan {
     }
 }
 
-fn open_snapshot(file: &Snapshot, deleting: bool, allow_internal_dir_tree: bool) -> io::Result<File> {
+fn open_snapshot(
+    file: &Snapshot,
+    deleting: bool,
+    allow_internal_dir_tree: bool,
+) -> io::Result<File> {
     let handle = if allow_internal_dir_tree {
         #[cfg(not(windows))]
         {
@@ -956,7 +955,9 @@ fn safe_component(value: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
-        !value.chars().any(|c| c.is_control() || c == '/' || c == '\0')
+        !value
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\0')
     }
 }
 
@@ -1043,12 +1044,12 @@ pub fn validate_destination(dir: &Path) -> io::Result<()> {
         let home = crate::util::home_dir();
         for forbidden in [
             home.join(".orca"),
-            home.join("Library").join("Application Support").join("orca"),
+            home.join("Library")
+                .join("Application Support")
+                .join("orca"),
         ] {
             if within(dir, &forbidden)
-                || forbidden
-                    .canonicalize()
-                    .is_ok_and(|f| within(&actual, &f))
+                || forbidden.canonicalize().is_ok_and(|f| within(&actual, &f))
             {
                 return Err(invalid("备份目录必须位于被清理应用的数据目录之外。"));
             }
@@ -1325,12 +1326,10 @@ fn backup_filtered(
             selected_files.push(source);
         }
     }
-    let bytes = selected_files
-        .iter()
-        .try_fold(0u64, |n, item| {
-            n.checked_add(item.stamp.bytes)
-                .ok_or_else(|| invalid("文件总大小超出范围。"))
-        })?;
+    let bytes = selected_files.iter().try_fold(0u64, |n, item| {
+        n.checked_add(item.stamp.bytes)
+            .ok_or_else(|| invalid("文件总大小超出范围。"))
+    })?;
     ensure_free_space(dest_dir, bytes)?;
     progress.phase("backup", bytes)?;
     let path = dest_dir.join(zip_name);
@@ -1489,9 +1488,7 @@ fn backup_filtered(
                 .into_iter()
                 .map(|(name, (hash, size, _))| (name, hash, size))
                 .collect();
-            let total = entries
-                .iter()
-                .fold(0u64, |n, e| n.saturating_add(e.2));
+            let total = entries.iter().fold(0u64, |n, e| n.saturating_add(e.2));
             let workers = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(2)
@@ -1626,7 +1623,11 @@ pub fn export_selected_zip(
     Ok(info)
 }
 
-fn delete_snapshot(file: &Snapshot, expected: [u8; 32], allow_internal_tree: bool) -> io::Result<()> {
+fn delete_snapshot(
+    file: &Snapshot,
+    expected: [u8; 32],
+    allow_internal_tree: bool,
+) -> io::Result<()> {
     let mut handle = open_snapshot(file, true, allow_internal_tree)?;
     if copy_digest(&mut handle, &mut io::sink(), None)? != (expected, file.stamp.bytes) {
         return Err(invalid("文件内容已变化。"));
@@ -1660,7 +1661,12 @@ fn mark_deleted(handle: &mut File) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: [u8; 32]) -> io::Result<()> {
+fn apply_surgical_patch(
+    path: &Path,
+    patch_id: &str,
+    snap: &Snapshot,
+    expected: [u8; 32],
+) -> io::Result<()> {
     let mut handle = open_snapshot(snap, false, false)?;
     let mut raw = Vec::new();
     let (hash, size) = copy_digest(&mut handle, &mut raw, None)?;
@@ -1683,7 +1689,9 @@ fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: 
         .create_new(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)?;
-    let write_res = out.write_all(patched.as_bytes()).and_then(|_| out.sync_all());
+    let write_res = out
+        .write_all(patched.as_bytes())
+        .and_then(|_| out.sync_all());
     drop(out);
     if let Err(err) = write_res.and_then(|_| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp);
@@ -1693,12 +1701,22 @@ fn apply_surgical_patch(path: &Path, patch_id: &str, snap: &Snapshot, expected: 
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn apply_surgical_patch(_path: &Path, _patch_id: &str, _snap: &Snapshot, _expected: [u8; 32]) -> io::Result<()> {
+fn apply_surgical_patch(
+    _path: &Path,
+    _patch_id: &str,
+    _snap: &Snapshot,
+    _expected: [u8; 32],
+) -> io::Result<()> {
     Err(invalid("当前系统不支持配置文件修补。"))
 }
 
 #[cfg(windows)]
-fn apply_surgical_patch(_path: &Path, _patch_id: &str, _snap: &Snapshot, _expected: [u8; 32]) -> io::Result<()> {
+fn apply_surgical_patch(
+    _path: &Path,
+    _patch_id: &str,
+    _snap: &Snapshot,
+    _expected: [u8; 32],
+) -> io::Result<()> {
     Err(invalid("Windows 版本不支持此修补操作。"))
 }
 
@@ -1978,10 +1996,7 @@ pub fn delete_paths_without_backup(
         }
 
         let target = Path::new(&item.path);
-        if target
-            .parent()
-            .is_none_or(|p| check_path(p).is_err())
-        {
+        if target.parent().is_none_or(|p| check_path(p).is_err()) {
             result.retained_files.push(item.path.clone());
             let _ = progress.advance(1);
             continue;
@@ -2011,7 +2026,8 @@ pub fn delete_paths_without_backup(
         }
 
         if meta.is_dir() {
-            let (removed_files, freed, ok) = remove_dir_no_symlinks(target, &mut result.retained_files);
+            let (removed_files, freed, ok) =
+                remove_dir_no_symlinks(target, &mut result.retained_files);
             result.cleaned_files = result.cleaned_files.saturating_add(removed_files);
             result.freed_bytes = result.freed_bytes.saturating_add(freed);
             if ok {
@@ -2119,7 +2135,8 @@ mod tests {
     #[test]
     fn zip_options_uses_stored_for_compressed_or_large_files() {
         let stored = |entry: &str, bytes: u64| {
-            format!("{:?}", zip_options_for(entry, bytes)) == format!("{:?}", zip_options_for("x.png", 1))
+            format!("{:?}", zip_options_for(entry, bytes))
+                == format!("{:?}", zip_options_for("x.png", 1))
         };
         assert!(stored("files/a/logo.png", 10));
         assert!(stored("files/a/pack.zip", 10));
@@ -2220,7 +2237,11 @@ mod tests {
         .unwrap();
         let res = run(&plan, &plan.all_group_ids());
         assert!(res.ok, "cleanup failed: {:?}", res.failure);
-        assert!(res.retained_files.is_empty(), "retained: {:?}", res.retained_files);
+        assert!(
+            res.retained_files.is_empty(),
+            "retained: {:?}",
+            res.retained_files
+        );
         assert!(!app_data.exists());
         assert!(fs::symlink_metadata(&injected_junction).is_err());
         assert_eq!(res.links_removed, 2);

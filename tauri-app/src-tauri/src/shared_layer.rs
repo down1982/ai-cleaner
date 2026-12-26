@@ -83,8 +83,14 @@ fn shared_config_files(home: &Path) -> Vec<(&'static str, PathBuf)> {
         ("Claude Code", home.join(".claude.json")),
         ("Codex", home.join(".codex/hooks.json")),
         ("Codex", home.join(".codex/config.toml")),
-        ("Gemini / Antigravity", home.join(".gemini/config/hooks.json")),
-        ("Antigravity MCP", home.join(".gemini/antigravity/mcp_config.json")),
+        (
+            "Gemini / Antigravity",
+            home.join(".gemini/config/hooks.json"),
+        ),
+        (
+            "Antigravity MCP",
+            home.join(".gemini/antigravity/mcp_config.json"),
+        ),
         ("Cursor MCP", home.join(".cursor/mcp.json")),
     ]
 }
@@ -325,8 +331,8 @@ pub fn scan_shared_layer_in(home: &Path) -> SharedLayerReport {
     let mut total_skills = 0usize;
     let mut dangling_links = Vec::new();
     // digest -> Vec<(priority_idx, agent, skill_name, path, bytes)>
-    let mut skill_hashes: BTreeMap<String, Vec<(usize, String, String, PathBuf, u64)>> =
-        BTreeMap::new();
+    type SkillCopy = (usize, String, String, PathBuf, u64);
+    let mut skill_hashes: BTreeMap<String, Vec<SkillCopy>> = BTreeMap::new();
 
     for (priority, (agent, root)) in roots.iter().enumerate() {
         if !root.is_dir() {
@@ -437,7 +443,10 @@ fn is_direct_child_of_skill_roots(path: &Path, home: &Path) -> bool {
         .any(|r| r == canon_parent)
 }
 
-pub fn clean_dangling_symlinks_in(home: &Path, paths: &[String]) -> Result<SharedFixReport, String> {
+pub fn clean_dangling_symlinks_in(
+    home: &Path,
+    paths: &[String],
+) -> Result<SharedFixReport, String> {
     if paths.is_empty() {
         return Err("没有需要清理的失效软链。".into());
     }
@@ -572,7 +581,10 @@ mod tests {
 
         let report = scan_shared_layer_in(home);
         assert_eq!(report.duplicate_skills.len(), 1);
-        assert_eq!(report.duplicate_skills[0].canonical_agent, "Shared (.agents)");
+        assert_eq!(
+            report.duplicate_skills[0].canonical_agent,
+            "Shared (.agents)"
+        );
         assert_eq!(report.duplicate_skills[0].duplicate_agent, "Codex");
         assert_eq!(report.dead_config_refs.len(), 1);
         assert_eq!(

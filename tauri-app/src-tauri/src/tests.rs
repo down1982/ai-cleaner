@@ -1,6 +1,6 @@
+use crate::{clean, model::Leftover};
 #[cfg(windows)]
 use crate::{npm, registry, rules, system};
-use crate::{clean, model::Leftover};
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
@@ -321,4 +321,96 @@ fn local_inventory_recognizes_standalone_codex() {
         "{} {} [{}] · read only",
         cli.name, cli.version, cli.install_type
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_gui_preserves_session_groups_and_still_verifies_a_full_backup() {
+    for (profile, history, config) in [
+        (
+            "codex",
+            vec!["sessions", "archived_sessions", "history.jsonl"],
+            "config.toml",
+        ),
+        ("claude", vec!["projects", "history.jsonl"], "settings.json"),
+    ] {
+        let f = Fixture::new();
+        let root = f.path.join("data");
+        fs::create_dir(&root).unwrap();
+        let mut rows = Vec::new();
+        let mut kept = Vec::new();
+        for &name in history.iter().chain(std::iter::once(&config)) {
+            let p = root.join(name);
+            let file = if crate::leftovers::is_directory(name) {
+                fs::create_dir(&p).unwrap();
+                p.join("sample.jsonl")
+            } else {
+                p.clone()
+            };
+            fs::write(&file, b"sample").unwrap();
+            let mut item = row(&p, name, true);
+            item.name_part = name.into();
+            item.apply_session_default(profile);
+            if name != config {
+                assert!(!item.default_selected && item.selectable && item.backup);
+                assert_eq!(item.category.as_deref(), Some("session"));
+                kept.push(file);
+            }
+            rows.push(item);
+        }
+        let plan = clean::Plan::capture(
+            19,
+            profile,
+            if profile == "codex" {
+                "Codex"
+            } else {
+                "Claude Code"
+            },
+            profile,
+            &root,
+            f.path.join("out"),
+            &mut rows,
+        )
+        .unwrap();
+        let defaults: Vec<_> = rows
+            .iter()
+            .filter(|i| i.default_selected)
+            .map(|i| i.id.clone())
+            .collect();
+        assert_eq!(defaults, [config]);
+        let result = clean::run(&plan, &plan.check_selection(&defaults).unwrap());
+        assert!(result.ok, "{:?}", result.failure);
+        assert_eq!(result.cleaned_files, 1);
+        assert!(!root.join(config).exists());
+        assert_eq!(result.backup.unwrap().zip_entries as usize, rows.len());
+        for path in kept {
+            assert_eq!(fs::read(path).unwrap(), b"sample");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn cloud_croli_label_cannot_authorize_deep_cleanup() {
+    use crate::leftovers::{synthetic_windows_uninstalled_app, windows_deep_profile};
+    use crate::model::{Install, RegistryBranch};
+    let mut app = synthetic_windows_uninstalled_app("croli").unwrap();
+    assert_eq!(windows_deep_profile(&app), Some("croli"));
+    app.id = "win32|fixture".into();
+    app.install = Install::Win32 {
+        branch: RegistryBranch::User,
+        subkey: "fixture".into(),
+        msi: false,
+    };
+    app.data_profile = None;
+    app.name = "Croli 0.0.24 (所有用户)".into();
+    assert_eq!(windows_deep_profile(&app), Some("croli"));
+    app.publisher = "Unrelated publisher".into();
+    assert_eq!(windows_deep_profile(&app), None);
+    app.publisher = "STARRYY PRIVATE LIMITED".into();
+    app.name = "Unrelated".into();
+    assert_eq!(windows_deep_profile(&app), None);
+    app.name = "Croli".into();
+    app.install = Install::Other;
+    assert_eq!(windows_deep_profile(&app), None);
 }

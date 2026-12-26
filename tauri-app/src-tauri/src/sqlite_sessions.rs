@@ -143,8 +143,14 @@ fn run_sql_script(db: &Path, script: &str, timeout: Duration) -> Result<String, 
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let out_bytes = out_handle.join().unwrap_or(Ok(Vec::new())).unwrap_or_default();
-    let err_bytes = err_handle.join().unwrap_or(Ok(Vec::new())).unwrap_or_default();
+    let out_bytes = out_handle
+        .join()
+        .unwrap_or(Ok(Vec::new()))
+        .unwrap_or_default();
+    let err_bytes = err_handle
+        .join()
+        .unwrap_or(Ok(Vec::new()))
+        .unwrap_or_default();
     if !status.success() {
         let msg = String::from_utf8_lossy(&err_bytes).trim().to_string();
         let lower = msg.to_ascii_lowercase();
@@ -162,11 +168,15 @@ fn run_sql_script(db: &Path, script: &str, timeout: Duration) -> Result<String, 
 
 fn db_footprint(db: &Path) -> u64 {
     let base = db.to_string_lossy();
-    [db.to_path_buf(), PathBuf::from(format!("{base}-wal")), PathBuf::from(format!("{base}-shm"))]
-        .into_iter()
-        .filter_map(|p| fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum()
+    [
+        db.to_path_buf(),
+        PathBuf::from(format!("{base}-wal")),
+        PathBuf::from(format!("{base}-shm")),
+    ]
+    .into_iter()
+    .filter_map(|p| fs::metadata(p).ok())
+    .map(|m| m.len())
+    .sum()
 }
 
 fn existing_tables(db: &Path) -> Result<BTreeSet<String>, String> {
@@ -272,7 +282,11 @@ pub fn list_sessions(db: &Path, adapter: &'static str) -> Vec<SqliteSession> {
             let date = crate::metadata::month_day(f[3].trim());
             let msg_count = f[4].trim().parse::<u64>().unwrap_or(0);
             let approx_bytes = f[5].trim().parse::<u64>().unwrap_or(0);
-            let parts = if extra.is_empty() { Vec::new() } else { vec![extra] };
+            let parts = if extra.is_empty() {
+                Vec::new()
+            } else {
+                vec![extra]
+            };
             Some(SqliteSession {
                 adapter,
                 row_id,
@@ -334,16 +348,27 @@ pub fn extract_messages(db: &Path, adapter: &str, row_id: &str) -> Vec<(String, 
         .collect()
 }
 
-fn delete_spec(adapter: &str) -> Option<(&'static [(&'static str, &'static str)], Option<&'static str>)> {
+type DeleteSpec = (
+    &'static [(&'static str, &'static str)],
+    Option<&'static str>,
+);
+
+fn delete_spec(adapter: &str) -> Option<DeleteSpec> {
     match adapter {
         "t3_v2" => Some((
             &[
                 ("orchestration_v2_events", "thread_id"),
                 ("orchestration_v2_projection_messages", "thread_id"),
                 ("orchestration_v2_projection_turn_items", "thread_id"),
-                ("orchestration_v2_projection_turn_item_positions", "thread_id"),
+                (
+                    "orchestration_v2_projection_turn_item_positions",
+                    "thread_id",
+                ),
                 ("orchestration_v2_projection_turn_item_counts", "thread_id"),
-                ("orchestration_v2_projection_thread_item_counts", "thread_id"),
+                (
+                    "orchestration_v2_projection_thread_item_counts",
+                    "thread_id",
+                ),
                 ("orchestration_v2_projection_turns", "thread_id"),
                 ("orchestration_v2_projection_runs", "thread_id"),
                 ("orchestration_v2_projection_run_attempts", "thread_id"),
@@ -357,7 +382,10 @@ fn delete_spec(adapter: &str) -> Option<(&'static [(&'static str, &'static str)]
                 ("orchestration_v2_projection_context_handoffs", "thread_id"),
                 ("orchestration_v2_projection_context_transfers", "thread_id"),
                 ("orchestration_v2_projection_provider_sessions", "thread_id"),
-                ("orchestration_v2_projection_provider_session_bindings", "thread_id"),
+                (
+                    "orchestration_v2_projection_provider_session_bindings",
+                    "thread_id",
+                ),
                 ("orchestration_v2_projection_provider_threads", "thread_id"),
                 ("orchestration_v2_projection_provider_turns", "thread_id"),
                 ("orchestration_v2_thread_launch_workflows", "thread_id"),
@@ -420,26 +448,32 @@ pub fn build_delete_script(
     if row_ids.is_empty() {
         return Err("未选择要删除的会话。".into());
     }
-    let (specs, fts_table) = delete_spec(adapter).ok_or_else(|| format!("不支持的数据库格式：{adapter}"))?;
+    let (specs, fts_table) =
+        delete_spec(adapter).ok_or_else(|| format!("不支持的数据库格式：{adapter}"))?;
     let mut quoted = Vec::with_capacity(row_ids.len());
     for id in row_ids {
         quoted.push(sql_quote(id)?);
     }
     let id_list = quoted.join(", ");
 
-    let mut sql = String::from("PRAGMA busy_timeout = 2000;\nPRAGMA foreign_keys = ON;\nBEGIN IMMEDIATE;\n");
+    let mut sql =
+        String::from("PRAGMA busy_timeout = 2000;\nPRAGMA foreign_keys = ON;\nBEGIN IMMEDIATE;\n");
     let mut any_table = false;
     for (table, col) in specs {
         if tables.contains(*table) {
             any_table = true;
-            sql.push_str(&format!("DELETE FROM \"{table}\" WHERE \"{col}\" IN ({id_list});\n"));
+            sql.push_str(&format!(
+                "DELETE FROM \"{table}\" WHERE \"{col}\" IN ({id_list});\n"
+            ));
         }
     }
     if !any_table {
         return Err("数据库中未找到匹配的会话表。".into());
     }
     if let Some(fts) = fts_table.filter(|t| tables.contains(*t)) {
-        sql.push_str(&format!("INSERT INTO \"{fts}\"(\"{fts}\") VALUES('rebuild');\n"));
+        sql.push_str(&format!(
+            "INSERT INTO \"{fts}\"(\"{fts}\") VALUES('rebuild');\n"
+        ));
     }
     sql.push_str("COMMIT;\nPRAGMA wal_checkpoint(TRUNCATE);\nVACUUM;\n");
     Ok(sql)
@@ -455,7 +489,7 @@ pub fn delete_sessions(db_path: &Path, adapter: &str, row_ids: &[String]) -> Res
 }
 
 /// Groups `(path, adapter, row_id)` deletions cleanly into per-DB batches while preserving order.
-pub fn batch_key_order<'a>(
+pub fn batch_key_order(
     items: impl IntoIterator<Item = (PathBuf, String, String)>,
 ) -> BTreeMap<(PathBuf, String), Vec<String>> {
     let mut map: BTreeMap<(PathBuf, String), Vec<String>> = BTreeMap::new();
@@ -585,7 +619,12 @@ mod tests {
         run_sql_script(&maus_db, setup_maus, Duration::from_secs(5)).unwrap();
         assert_eq!(list_sessions(&maus_db, "openmausbot").len(), 2);
         delete_sessions(&maus_db, "openmausbot", &["th-b".into()]).unwrap();
-        let maus_after = run_sql_script(&maus_db, "SELECT thread_id FROM messages;\nPRAGMA integrity_check;\n", Duration::from_secs(5)).unwrap();
+        let maus_after = run_sql_script(
+            &maus_db,
+            "SELECT thread_id FROM messages;\nPRAGMA integrity_check;\n",
+            Duration::from_secs(5),
+        )
+        .unwrap();
         assert_eq!(maus_after.lines().collect::<Vec<_>>(), ["th-a", "ok"]);
     }
 }

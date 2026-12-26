@@ -38,7 +38,7 @@ function itemDisposition(item) {
   const {result,selected,skipBackupForCaches}=ui.preview;
   if (!item.backup) return result.backupOnly ? '不备份' : '仅查看';
   if (result.backupOnly) return '备份';
-  if (!selected.has(item.id)) return '保留';
+  if (!selected.has(item.id)) return result.inApp ? '保留' : '仅备份';
   if (item.actionKind==='unlink_symlink') return '解绑链接';
   if (item.actionKind==='sqlite_delete') return '备份后删会话';
   if (result.inApp && skipBackupForCaches && (item.category==='cache' || item.category==='runtime')) {
@@ -186,7 +186,7 @@ function renderPreview() {
   const only=r.backupOnly;
   const inApp=Boolean(r.inApp);
   const cleanup=Boolean(r.planId&&!only);
-  const title=only?'备份会话':inApp?(cleanup?'应用内清理':'应用数据 · 只读'):afterUninstall?'卸载后检查':'残留预览';
+  const title=only?'备份会话':inApp?(cleanup?'应用内清理':'应用数据 · 只读'):afterUninstall?'卸载后预览':'残留预览';
   $('#preview-title').textContent=title+'  ·  '+productName(app);
   $('#preview-title').title=fullName(app);
   $('#preview-subtitle').innerHTML=
@@ -204,7 +204,7 @@ function renderPreview() {
     '<div class="archive-line">'+icon('backup',16)+'<span>备份至</span>'+locationText(r.backupDir)+
     clipped(r.zipName,'archive-name select')+'</div>'+
     '<div class="archive-options"><span class="note">ZIP 未加密。'+
-    (only?'仅复制文件，不删除原件。':inApp?'默认先备份，校验后清理。':'未勾选的可清理文件也会备份，但保留原件。')+'</span>'+
+    (only?'仅复制文件，不删除原件。':inApp?'默认先备份，校验后清理。':r.items.some(i=>i.selectable&&i.category==='session')?'会话默认保留。标为“仅备份”的项目会写入 ZIP，原件保留。':'未勾选的可清理文件也会备份，原件保留。')+'</span>'+
     (inApp&&r.items.some(i=>i.selectable&&['cache','runtime'].includes(i.category))?
       '<label class="inapp-cache-opt"><input type="checkbox" id="opt-skip-cache-backup" '+(skipBackupForCaches?'checked ':'')+'>缓存和运行时不备份</label>':'')+
     '</div>'
@@ -258,7 +258,9 @@ function refreshSelection() {
   } else if (r.planId) {
     const size=chosen.reduce((n,i)=>n+i.size,0);
     const files=chosen.reduce((n,i)=>n+i.fileCount,0);
-    note='<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　先备份所选文件，校验通过后再清理。';
+    const order=r.inApp?'先备份所选文件，校验通过后再清理。':
+      r.items.some(i=>i.backup&&i.category==='session')?'先备份会话和配置，校验通过后清理所选文件。':'先备份并校验，再清理所选文件。';
+    note='<b>已选 '+count(files)+' 个文件 · '+bytes(size)+'</b>　'+order;
   } else {
     note='此预览不会修改文件。';
   }
@@ -321,7 +323,7 @@ function finish(result) {
   const retained = result.retainedFiles || [];
   const only=preview.backupOnly;
   const inApp=Boolean(preview.inApp);
-  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'部分清理完成，仍有保留项':'清理已完成';
+  const title=!result.ok ? result.failure.message : only?'备份已通过校验':retained.length?'部分清理完成，仍有保留项':result.backup?'备份和清理已完成':'清理已完成';
   const body=$('#finish-detail');
   const filename=result.backup?.zipName;
   $('#finish-title').textContent=productName(app)+'  ·  '+(only?'会话备份':inApp?'应用内清理':'卸载后清理');
@@ -331,7 +333,7 @@ function finish(result) {
   if (result.ok) {
     summary+='<p>'+(only ? '已备份 '+count(result.backup.zipEntries)+' 个文件。原文件未修改，软件未卸载。' :
       '实际清理 '+count(result.cleanedFiles)+' 个文件，释放 '+bytes(result.freedBytes)+'。'+
-      (result.unselectedCount?'未选中的 '+result.unselectedCount+' 项已完整保留。':''))+'</p>';
+      (result.unselectedCount?'未选中的 '+result.unselectedCount+(inApp?' 项已保留。':' 项已备份并保留。'):''))+'</p>';
     if (result.backup) {
       summary+='<dl><dt>ZIP 文件</dt><dd>'+display(filename)+'</dd><dt>保存位置</dt><dd>'+display(result.backupDir)+
         '</dd><dt>压缩包大小</dt><dd>'+bytes(result.backup.zipSize)+'</dd><dt>完整性</dt><dd>'+count(result.backup.zipEntries)+

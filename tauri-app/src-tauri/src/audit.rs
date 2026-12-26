@@ -200,7 +200,9 @@ pub fn run_audit(inventory: &registry::Inventory) -> AuditReport {
                         let actionable: Vec<&Leftover> = scan
                             .items
                             .iter()
-                            .filter(|i| i.selectable && (i.size > 0 || i.file_count > 0 || i.kind == "link"))
+                            .filter(|i| {
+                                i.selectable && (i.size > 0 || i.file_count > 0 || i.kind == "link")
+                            })
                             .collect();
                         if actionable.is_empty() {
                             return None;
@@ -238,7 +240,9 @@ pub fn run_audit(inventory: &registry::Inventory) -> AuditReport {
             .then_with(|| b.item_count.cmp(&a.item_count))
     });
 
-    let total_cache_bytes = apps.iter().fold(0u64, |a, r| a.saturating_add(r.cache_bytes));
+    let total_cache_bytes = apps
+        .iter()
+        .fold(0u64, |a, r| a.saturating_add(r.cache_bytes));
     let total_cache_items = apps.iter().map(|r| r.cache_items).sum();
     let total_session_bytes = apps
         .iter()
@@ -292,10 +296,7 @@ pub fn scan_global_safe_caches(
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect()
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
 
     let mut seen_paths = BTreeSet::new();

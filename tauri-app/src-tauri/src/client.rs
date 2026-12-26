@@ -157,21 +157,21 @@ impl Channel {
         }
         #[cfg(windows)]
         {
-        let config: Deployment = serde_json::from_str(PRODUCTION).map_err(|_| INVALID)?;
-        if config.base_url
-            != "https://down1982.github.io/ai-cleaner-rules/v1/client/windows-x64/stable"
-        {
-            return Err("软件更新地址配置无效。".into());
-        }
-        let key =
-            VerifyingKey::from_bytes(&from_hex(&config.public_key)?).map_err(|_| SIGNATURE)?;
-        if key.is_weak() {
-            return Err(SIGNATURE.into());
-        }
-        Ok(Self {
-            base: config.base_url,
-            key,
-        })
+            let config: Deployment = serde_json::from_str(PRODUCTION).map_err(|_| INVALID)?;
+            if config.base_url
+                != "https://down1982.github.io/ai-cleaner-rules/v1/client/windows-x64/stable"
+            {
+                return Err("软件更新地址配置无效。".into());
+            }
+            let key =
+                VerifyingKey::from_bytes(&from_hex(&config.public_key)?).map_err(|_| SIGNATURE)?;
+            if key.is_weak() {
+                return Err(SIGNATURE.into());
+            }
+            Ok(Self {
+                base: config.base_url,
+                key,
+            })
         }
     }
 

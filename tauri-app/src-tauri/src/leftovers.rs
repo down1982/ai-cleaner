@@ -58,10 +58,21 @@ pub(crate) fn is_directory(name: &str) -> bool {
 
 #[cfg(windows)]
 pub fn windows_deep_profile(app: &AppEntry) -> Option<&'static str> {
-    match app.ai_profile.as_deref() {
-        Some("croli") => Some("croli"),
-        _ => None,
-    }
+    // A downloaded label must never grant access to local files.
+    let verified = match &app.install {
+        crate::model::Install::Win32 { .. } => {
+            app.publisher
+                .trim()
+                .eq_ignore_ascii_case("STARRYY PRIVATE LIMITED")
+                && strip_win32_display_suffix(&app.name).eq_ignore_ascii_case("Croli")
+                && crate::rules::Catalog::baseline().identify(app) == Some("croli")
+        }
+        crate::model::Install::Other => {
+            app.id == "win-leftover|croli" && app.data_profile.as_deref() == Some("croli")
+        }
+        _ => false,
+    };
+    verified.then_some("croli")
 }
 
 #[cfg(not(windows))]
@@ -165,11 +176,7 @@ fn normalize_win_path_lower(p: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn collect_windows_croli(
-    items: &mut Vec<Leftover>,
-    seen: &mut BTreeSet<String>,
-    authorized: bool,
-) {
+fn collect_windows_croli(items: &mut Vec<Leftover>, seen: &mut BTreeSet<String>, authorized: bool) {
     let Some(home) = env_dir("USERPROFILE").filter(|d| d.is_absolute()) else {
         return;
     };
@@ -233,15 +240,35 @@ fn collect_windows_croli(
     };
 
     if let Some(roaming) = &appdata {
-        push_dir(roaming.join("Croli"), "Croli 应用数据", "app_data", "croli-roaming");
+        push_dir(
+            roaming.join("Croli"),
+            "Croli 应用数据",
+            "app_data",
+            "croli-roaming",
+        );
     }
     if let Some(loc) = &local {
         push_dir(loc.join("Croli"), "Croli 本地缓存", "cache", "croli-local");
-        push_dir(loc.join("app.croli"), "Croli 本地状态", "cache", "croli-local-app");
-        push_dir(loc.join("croli-updater"), "Croli 更新缓存", "cache", "croli-updater");
+        push_dir(
+            loc.join("app.croli"),
+            "Croli 本地状态",
+            "cache",
+            "croli-local-app",
+        );
+        push_dir(
+            loc.join("croli-updater"),
+            "Croli 更新缓存",
+            "cache",
+            "croli-updater",
+        );
     }
     let croli_home = home.join(".croli");
-    push_dir(croli_home.clone(), "Croli 主目录数据", "app_data", "croli-home");
+    push_dir(
+        croli_home.clone(),
+        "Croli 主目录数据",
+        "app_data",
+        "croli-home",
+    );
 
     // Detect cross-agent skill junctions/symlinks injected by Croli into other AI tools.
     let mut target_roots = vec![normalize_win_path_lower(&croli_home)];
@@ -251,7 +278,10 @@ fn collect_windows_croli(
     let skill_dirs = [
         ("Codex", home.join(".codex").join("skills")),
         ("Claude Code", home.join(".claude").join("skills")),
-        ("Antigravity", home.join(".gemini").join("config").join("skills")),
+        (
+            "Antigravity",
+            home.join(".gemini").join("config").join("skills"),
+        ),
         ("共享层", home.join(".agents").join("skills")),
     ];
     for (agent_name, skill_dir) in skill_dirs {
@@ -359,7 +389,9 @@ fn collect_windows_croli(
                 patch_target: None,
                 lineage_tag: Some("orphan".into()),
                 lineage_source: Some("croli".into()),
-                lineage_detail: Some("由 Croli 驱动 Claude Code 产生的对话历史，可选择保留或归档后清理".into()),
+                lineage_detail: Some(
+                    "由 Croli 驱动 Claude Code 产生的对话历史，可选择保留或归档后清理".into(),
+                ),
                 title: None,
                 subtitle: None,
                 extra_paths: Vec::new(),
@@ -575,6 +607,14 @@ fn collect(app: &AppEntry, config: &Config, authorized: bool, backup_only: bool)
             }
         }
     }
+    #[cfg(windows)]
+    if !backup_only {
+        if let Some(profile) = profile.or_else(|| windows_deep_profile(app)) {
+            for item in &mut items {
+                item.apply_session_default(profile);
+            }
+        }
+    }
     ScanResult {
         plan_id: 0,
         backup_only,
@@ -596,10 +636,22 @@ mod tests {
 
     #[test]
     fn strips_win32_display_version_and_scope_suffixes() {
-        assert_eq!(strip_win32_display_suffix("Croli 0.0.24 (所有用户)"), "Croli");
-        assert_eq!(strip_win32_display_suffix("KiroCrew 0.15.0-rc.5"), "KiroCrew");
-        assert_eq!(strip_win32_display_suffix("Antigravity 2.43.1"), "Antigravity");
-        assert_eq!(strip_win32_display_suffix("DeepSeek Harness"), "DeepSeek Harness");
+        assert_eq!(
+            strip_win32_display_suffix("Croli 0.0.24 (所有用户)"),
+            "Croli"
+        );
+        assert_eq!(
+            strip_win32_display_suffix("KiroCrew 0.15.0-rc.5"),
+            "KiroCrew"
+        );
+        assert_eq!(
+            strip_win32_display_suffix("Antigravity 2.43.1"),
+            "Antigravity"
+        );
+        assert_eq!(
+            strip_win32_display_suffix("DeepSeek Harness"),
+            "DeepSeek Harness"
+        );
         assert_eq!(strip_win32_display_suffix("Warp (x64)"), "Warp");
     }
 }

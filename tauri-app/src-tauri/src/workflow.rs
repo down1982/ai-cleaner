@@ -198,6 +198,19 @@ impl Preview {
     }
 }
 
+/// Both Windows entry points stop before residual scanning on any nonzero status.
+pub(crate) fn check_uninstall_status(exit_code: i32) -> Result<(), String> {
+    match exit_code {
+        0 => Ok(()),
+        1602 | 1223 => Err("卸载已取消。".into()),
+        1603 => {
+            Err("卸载程序报告失败（1603）。请关闭应用并在 Windows 设置中核对，未进入清理。".into())
+        }
+        1641 | 3010 => Err("请按 Windows 提示重启后刷新清单。".into()),
+        code => Err(format!("卸载程序返回 {code}，请确认卸载状态。")),
+    }
+}
+
 pub fn confirm(
     inventory: &registry::Inventory,
     app_id: &str,
@@ -226,15 +239,8 @@ fn capture(
     let plan = if matches!(app.install, Install::MacApp { .. })
         || leftovers::data_root(profile).is_none()
     {
-        clean::Plan::capture_multi(
-            id,
-            &app.id,
-            &app.name,
-            profile,
-            dir,
-            &mut result.items,
-        )
-        .map_err(|e| e.to_string())?
+        clean::Plan::capture_multi(id, &app.id, &app.name, profile, dir, &mut result.items)
+            .map_err(|e| e.to_string())?
     } else {
         let root = leftovers::data_root(profile).ok_or("无法定位当前用户的数据目录。")?;
         clean::Plan::capture(
@@ -374,6 +380,14 @@ mod tests {
     use super::*;
     use crate::tests::{row, Fixture};
     use std::fs;
+
+    #[test]
+    fn nonzero_installer_status_never_authorizes_cleanup() {
+        assert!(check_uninstall_status(0).is_ok());
+        for code in [1, 1223, 1602, 1603, 1641, 3010, -1] {
+            assert!(check_uninstall_status(code).is_err(), "{code}");
+        }
+    }
 
     #[test]
     fn read_only_entries_cannot_be_selected_even_by_id() {

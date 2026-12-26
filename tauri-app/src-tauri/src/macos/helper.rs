@@ -130,7 +130,9 @@ pub fn validate_launch_plist(path: &Path, bundle_id: &str) -> Result<(), String>
     if !single_normal_child(path, &["/Library/LaunchAgents", "/Library/LaunchDaemons"])
         || path.extension().and_then(|e| e.to_str()) != Some("plist")
     {
-        return Err("仅允许移除 /Library/LaunchAgents 或 /Library/LaunchDaemons 下的 .plist。".into());
+        return Err(
+            "仅允许移除 /Library/LaunchAgents 或 /Library/LaunchDaemons 下的 .plist。".into(),
+        );
     }
     let fname = path
         .file_name()
@@ -362,8 +364,14 @@ mod tests {
         )
         .is_ok());
         for (link, target) in [
-            ("/usr/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca"),
-            ("/usr/local/bin/../sbin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca"),
+            (
+                "/usr/bin/orca",
+                "/Applications/Orca.app/Contents/Resources/bin/orca",
+            ),
+            (
+                "/usr/local/bin/../sbin/orca",
+                "/Applications/Orca.app/Contents/Resources/bin/orca",
+            ),
             ("/usr/local/bin/sh", "/bin/sh"),
             ("/usr/local/bin/orca", "/Applications/Orca.app/../evil"),
         ] {

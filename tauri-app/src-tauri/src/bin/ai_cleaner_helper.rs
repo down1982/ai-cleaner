@@ -215,7 +215,12 @@ mod mac_daemon {
         }
         let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| return_panic()));
         let mut line = String::new();
-        if reader.by_ref().take(16 * 1024).read_line(&mut line).is_err() {
+        if reader
+            .by_ref()
+            .take(16 * 1024)
+            .read_line(&mut line)
+            .is_err()
+        {
             return;
         }
         let response = match serde_json::from_str::<Request>(line.trim()) {

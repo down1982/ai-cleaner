@@ -380,7 +380,10 @@ pub fn discover_model_roots(home: &Path) -> Vec<(&'static str, PathBuf)> {
 
     #[cfg(target_os = "macos")]
     {
-        roots.push(("Jan", home.join("Library/Application Support/Jan/data/models")));
+        roots.push((
+            "Jan",
+            home.join("Library/Application Support/Jan/data/models"),
+        ));
         roots.push((
             "AnythingLLM",
             home.join("Library/Application Support/anythingllm-desktop/storage/models"),
@@ -613,13 +616,17 @@ mod tests {
 
         let report = scan_local_models_in(home);
         assert_eq!(report.total_models, 3);
-        let qwen = report.models.iter().find(|m| m.name == "qwen2.5:7b-q4_k_m").unwrap();
+        let qwen = report
+            .models
+            .iter()
+            .find(|m| m.name == "qwen2.5:7b-q4_k_m")
+            .unwrap();
         assert_eq!(qwen.quantization, "Q4_K_M");
         assert_eq!(qwen.size_bytes, 5120);
         assert_eq!(qwen.extra_paths.len(), 1); // Only unique blob; shared blob protected!
 
         // Delete qwen2.5: unique blob & manifest deleted, shared blob preserved!
-        let del = delete_local_models_in(home, &[qwen.path.clone()]).unwrap();
+        let del = delete_local_models_in(home, std::slice::from_ref(&qwen.path)).unwrap();
         assert_eq!(del.deleted_models, 1);
         assert!(del.failed.is_empty());
         assert!(!m_qwen.exists());

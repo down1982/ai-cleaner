@@ -220,10 +220,14 @@ pub fn handle_request(req: &Value) -> Option<Value> {
         }),
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match call_tool(tool_name, &arguments) {
                 Ok(data) => {
-                    let pretty = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+                    let pretty =
+                        serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
                     json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -291,7 +295,8 @@ pub fn run_stdio() -> Result<(), String> {
         };
         if let Some(resp) = handle_request(&req) {
             writeln!(out, "{resp}").map_err(|e| format!("MCP stdout 写入失败：{e}"))?;
-            out.flush().map_err(|e| format!("MCP stdout 刷新失败：{e}"))?;
+            out.flush()
+                .map_err(|e| format!("MCP stdout 刷新失败：{e}"))?;
         }
     }
     Ok(())
@@ -303,10 +308,12 @@ mod tests {
 
     #[test]
     fn mcp_initialize_and_tools_list_return_six_readonly_tools() {
-        let init = handle_request(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})).unwrap();
+        let init =
+            handle_request(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})).unwrap();
         assert_eq!(init["result"]["serverInfo"]["name"], "ai-cleaner");
 
-        let list = handle_request(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+        let list =
+            handle_request(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 6);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
@@ -315,7 +322,10 @@ mod tests {
         assert!(names.contains(&"scan_shared_layer"));
 
         // Notification yields no output
-        assert!(handle_request(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
+        assert!(
+            handle_request(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                .is_none()
+        );
 
         // Unknown tool returns structured isError: true
         let bad = handle_request(&json!({

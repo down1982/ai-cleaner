@@ -27,12 +27,14 @@ struct SessionFingerprint {
     file_bytes: u64,
 }
 
+type SkillSource = (PathBuf, [u8; 32], &'static str);
+
 /// Read-only cross-tool origin index for AI sessions, skills, and duplicated runtimes.
 pub struct OriginIndex {
     by_full_hash: HashMap<[u8; 32], SourceSession>,
     by_session_id: HashMap<String, SourceSession>,
     by_prefix_hash: HashMap<[u8; 32], SourceSession>,
-    shared_skills: HashMap<String, Vec<(PathBuf, [u8; 32], &'static str)>>,
+    shared_skills: HashMap<String, Vec<SkillSource>>,
     installed_profiles: BTreeSet<String>,
 }
 
@@ -42,11 +44,21 @@ impl OriginIndex {
         let home = home_dir();
         let session_sources = [
             (home.join(".codex").join("sessions"), "Codex", "codex"),
-            (home.join(".claude").join("projects"), "Claude Code", "claude"),
+            (
+                home.join(".claude").join("projects"),
+                "Claude Code",
+                "claude",
+            ),
         ];
         let skill_roots = [
-            (home.join(".agents").join("skills"), "共享技能 (~/.agents/skills)"),
-            (home.join(".codex").join("skills"), "Codex 技能 (~/.codex/skills)"),
+            (
+                home.join(".agents").join("skills"),
+                "共享技能 (~/.agents/skills)",
+            ),
+            (
+                home.join(".codex").join("skills"),
+                "Codex 技能 (~/.codex/skills)",
+            ),
         ];
         Self::from_roots(installed_profiles, &session_sources, &skill_roots)
     }
@@ -251,17 +263,17 @@ impl OriginIndex {
                 && !item.path.starts_with(&agents_skills_prefix)
             {
                 let skill_md = path.join("SKILL.md");
-                if let (Some(local_hash), Some(sources)) =
-                    (hash_small_file(&skill_md), self.shared_skills.get(&name_lower))
-                {
+                if let (Some(local_hash), Some(sources)) = (
+                    hash_small_file(&skill_md),
+                    self.shared_skills.get(&name_lower),
+                ) {
                     if let Some((_, shared_hash, label)) =
                         sources.iter().find(|(dir, _, _)| dir.as_path() != path)
                     {
                         if local_hash == *shared_hash {
                             item.lineage_tag = Some("copied".into());
                             item.lineage_source = Some((*label).into());
-                            item.lineage_detail =
-                                Some(format!("与 {label} 内容完全一致的副本"));
+                            item.lineage_detail = Some(format!("与 {label} 内容完全一致的副本"));
                         } else {
                             item.lineage_tag = Some("copied_modified".into());
                             item.lineage_source = Some((*label).into());
@@ -355,7 +367,11 @@ fn detect_symlinks(path: &Path, scan_children: bool) -> Option<(String, usize, b
     if count == 0 {
         return None;
     }
-    Some((targets.into_iter().collect::<Vec<_>>().join("、"), count, false))
+    Some((
+        targets.into_iter().collect::<Vec<_>>().join("、"),
+        count,
+        false,
+    ))
 }
 
 fn detect_orphan_injector(name_lower: &str) -> Option<(&'static str, &'static str)> {
@@ -381,7 +397,12 @@ fn detect_bundled_runtime(name_lower: &str) -> Option<(&'static str, &'static st
 fn is_session_file(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "jsonl" | "ndjson" | "json"))
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "jsonl" | "ndjson" | "json"
+            )
+        })
 }
 
 fn hash_small_file(path: &Path) -> Option<[u8; 32]> {
@@ -428,10 +449,7 @@ fn fingerprint_session_file(path: &Path) -> Option<SessionFingerprint> {
     })
 }
 
-fn extract_text_features(
-    bytes: &[u8],
-    path: &Path,
-) -> (Option<[u8; 32]>, Option<String>, usize) {
+fn extract_text_features(bytes: &[u8], path: &Path) -> (Option<[u8; 32]>, Option<String>, usize) {
     let text = String::from_utf8_lossy(bytes);
     let non_empty: Vec<&str> = text
         .lines()

@@ -1,6 +1,6 @@
-use crate::model::{AppEntry, Install};
 #[cfg(windows)]
 use crate::model::RegistryBranch;
+use crate::model::{AppEntry, Install};
 #[cfg(windows)]
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
     MsiGetProductInfoW, MsiQueryProductStateW, INSTALLPROPERTY_ASSIGNMENTTYPE,
@@ -379,6 +379,9 @@ pub fn list_installed(rules: &crate::rules::Catalog) -> Inventory {
 }
 
 pub fn shares_data(app: &AppEntry, profile: &str) -> bool {
+    if profile == "croli" && crate::leftovers::windows_deep_profile(app) == Some(profile) {
+        return true;
+    }
     if app.data_profile.as_deref() == Some(profile) || app.ai_profile.as_deref() == Some(profile) {
         return true;
     }
@@ -400,16 +403,15 @@ pub fn standalone_cli(profile: &str) -> bool {
     #[cfg(windows)]
     {
         let names = ["exe", "cmd", "ps1"].map(|ext| format!("{name}.{ext}"));
-        return std::env::var_os("PATH").is_some_and(|path| {
+        std::env::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path)
                 .any(|dir| dir.is_absolute() && names.iter().any(|file| dir.join(file).is_file()))
-        });
+        })
     }
     #[cfg(not(windows))]
     {
         std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path)
-                .any(|dir| dir.is_absolute() && dir.join(name).is_file())
+            std::env::split_paths(&path).any(|dir| dir.is_absolute() && dir.join(name).is_file())
         })
     }
 }
@@ -418,455 +420,388 @@ pub fn standalone_cli(profile: &str) -> bool {
 mod win_uninstall {
     use super::*;
 
-// A bootstrapper may return success before its child finishes. Only poll the
-// original registration. Never start the uninstaller twice, even on timeout.
-fn wait_for_absence(
-    mut absent: impl FnMut() -> std::io::Result<bool>,
-    mut pause: impl FnMut(),
-) -> bool {
-    for attempt in 0..=32 {
-        match absent() {
-            Ok(true) => return true,
-            Ok(false) if attempt < 32 => pause(),
-            _ => return false,
-        }
-    }
-    false
-}
-
-pub fn confirm_win32_removal(app: &AppEntry) -> bool {
-    let Install::Win32 {
-        branch,
-        subkey,
-        msi,
-    } = &app.install
-    else {
-        return false;
-    };
-    if subkey.is_empty() || subkey.contains(['\\', '\0']) || (*msi && !product_code(subkey)) {
-        return false;
-    }
-    let hive = hive_for(*branch);
-    let key = format!("{}\\{}", hive.path, subkey);
-    let product = msi.then(|| subkey.encode_utf16().chain([0]).collect::<Vec<_>>());
-    let absent = wait_for_absence(
-        || match hive.root.open_subkey(&key) {
-            Ok(_) => Ok(false),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // Do not infer removal from an incomplete or hidden ARP entry.
-                Ok(product.as_ref().is_none_or(|code| unsafe {
-                    MsiQueryProductStateW(code.as_ptr()) == INSTALLSTATE_UNKNOWN
-                }))
+    // A bootstrapper may return success before its child finishes. Only poll the
+    // original registration. Never start the uninstaller twice, even on timeout.
+    fn wait_for_absence(
+        mut absent: impl FnMut() -> std::io::Result<bool>,
+        mut pause: impl FnMut(),
+    ) -> bool {
+        for attempt in 0..=32 {
+            match absent() {
+                Ok(true) => return true,
+                Ok(false) if attempt < 32 => pause(),
+                _ => return false,
             }
-            Err(error) => Err(error),
-        },
-        || std::thread::sleep(std::time::Duration::from_millis(500)),
-    );
-    if !absent {
-        return false;
+        }
+        false
     }
-    // Keep the original full Win32 inventory check after the targeted wait.
-    let (remaining, complete) = registry_apps();
-    complete && !remaining.iter().any(|entry| entry.id == app.id)
-}
 
-pub(super) fn exe_command(command: &str) -> Result<(std::path::PathBuf, &str), String> {
-    use std::path::{Component, Path, Prefix};
-    let invalid = "无法确认本机卸载程序，请从 Windows 设置卸载。";
-    if command.contains(['\0', '\n', '\r']) {
-        return Err(invalid.into());
+    pub fn confirm_win32_removal(app: &AppEntry) -> bool {
+        let Install::Win32 {
+            branch,
+            subkey,
+            msi,
+        } = &app.install
+        else {
+            return false;
+        };
+        if subkey.is_empty() || subkey.contains(['\\', '\0']) || (*msi && !product_code(subkey)) {
+            return false;
+        }
+        let hive = hive_for(*branch);
+        let key = format!("{}\\{}", hive.path, subkey);
+        let product = msi.then(|| subkey.encode_utf16().chain([0]).collect::<Vec<_>>());
+        let absent = wait_for_absence(
+            || match hive.root.open_subkey(&key) {
+                Ok(_) => Ok(false),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // Do not infer removal from an incomplete or hidden ARP entry.
+                    Ok(product.as_ref().is_none_or(|code| unsafe {
+                        MsiQueryProductStateW(code.as_ptr()) == INSTALLSTATE_UNKNOWN
+                    }))
+                }
+                Err(error) => Err(error),
+            },
+            || std::thread::sleep(std::time::Duration::from_millis(500)),
+        );
+        if !absent {
+            return false;
+        }
+        // Keep the original full Win32 inventory check after the targeted wait.
+        let (remaining, complete) = registry_apps();
+        complete && !remaining.iter().any(|entry| entry.id == app.id)
     }
-    let (exe, args) = if let Some(quoted) = command.strip_prefix('"') {
-        let (exe, rest) = quoted.split_once('"').ok_or(invalid)?;
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+
+    pub(super) fn exe_command(command: &str) -> Result<(std::path::PathBuf, &str), String> {
+        use std::path::{Component, Path, Prefix};
+        let invalid = "无法确认本机卸载程序，请从 Windows 设置卸载。";
+        if command.contains(['\0', '\n', '\r']) {
             return Err(invalid.into());
         }
-        (exe, rest.trim_start())
-    } else {
-        let end = command
-            .to_ascii_lowercase()
-            .match_indices(".exe")
-            .map(|(i, _)| i + 4)
-            .find(|&end| {
-                command[end..]
-                    .chars()
-                    .next()
-                    .is_none_or(char::is_whitespace)
-            })
-            .ok_or(invalid)?;
-        (&command[..end], command[end..].trim_start())
-    };
-    let path = Path::new(exe);
-    if !path.is_absolute()
-        || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
-        || path.components().any(|c| matches!(c, Component::ParentDir))
-        || exe[2..].contains([':', '"'])
-        || !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Err(invalid.into());
+        let (exe, args) = if let Some(quoted) = command.strip_prefix('"') {
+            let (exe, rest) = quoted.split_once('"').ok_or(invalid)?;
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                return Err(invalid.into());
+            }
+            (exe, rest.trim_start())
+        } else {
+            let end = command
+                .to_ascii_lowercase()
+                .match_indices(".exe")
+                .map(|(i, _)| i + 4)
+                .find(|&end| {
+                    command[end..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+                })
+                .ok_or(invalid)?;
+            (&command[..end], command[end..].trim_start())
+        };
+        let path = Path::new(exe);
+        if !path.is_absolute()
+            || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+            || path.components().any(|c| matches!(c, Component::ParentDir))
+            || exe[2..].contains([':', '"'])
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Err(invalid.into());
+        }
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if [
+            "cmd.exe",
+            "powershell.exe",
+            "pwsh.exe",
+            "wscript.exe",
+            "cscript.exe",
+            "mshta.exe",
+            "rundll32.exe",
+            "msiexec.exe",
+        ]
+        .contains(&name.as_str())
+        {
+            return Err("该软件的卸载命令需要 Windows 设置处理。".into());
+        }
+        Ok((path.to_owned(), args))
     }
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if [
-        "cmd.exe",
-        "powershell.exe",
-        "pwsh.exe",
-        "wscript.exe",
-        "cscript.exe",
-        "mshta.exe",
-        "rundll32.exe",
-        "msiexec.exe",
-    ]
-    .contains(&name.as_str())
-    {
-        return Err("该软件的卸载命令需要 Windows 设置处理。".into());
-    }
-    Ok((path.to_owned(), args))
-}
 
-fn valid_process_scope(install_location: &str) -> Option<std::path::PathBuf> {
-    use std::path::{Component, Path, Prefix};
-    if install_location.contains(['\0', '\n', '\r']) {
-        return None;
+    fn valid_process_scope(install_location: &str) -> Option<std::path::PathBuf> {
+        use std::path::{Component, Path, Prefix};
+        if install_location.contains(['\0', '\n', '\r']) {
+            return None;
+        }
+        let trimmed = install_location.trim().trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            return None;
+        }
+        let path = Path::new(trimmed);
+        if !path.is_absolute()
+            || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            || path.components().any(|c| matches!(c, Component::ParentDir))
+        {
+            return None;
+        }
+        // Require at least two normal path segments (e.g. C:\Program Files\App), never C:\ or C:\Program Files.
+        let normal_count = path
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .count();
+        if normal_count < 2 {
+            return None;
+        }
+        Some(path.to_path_buf())
     }
-    let trimmed = install_location.trim().trim_end_matches(['\\', '/']);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = Path::new(trimmed);
-    if !path.is_absolute()
-        || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-        || path.components().any(|c| matches!(c, Component::ParentDir))
-    {
-        return None;
-    }
-    // Require at least two normal path segments (e.g. C:\Program Files\App), never C:\ or C:\Program Files.
-    let normal_count = path
-        .components()
-        .filter(|c| matches!(c, Component::Normal(_)))
-        .count();
-    if normal_count < 2 {
-        return None;
-    }
-    Some(path.to_path_buf())
-}
 
-pub fn find_running_win32_processes(install_location: &str) -> Vec<(u32, String)> {
-    let Some(scope) = valid_process_scope(install_location) else {
-        return Vec::new();
-    };
-    let mut cmd = std::process::Command::new(crate::system::system_program(
-        r"WindowsPowerShell\v1.0\powershell.exe",
-    ));
-    cmd.env("AICLEANER_PROC_ROOT", &scope);
-    cmd.args([
+    pub fn find_running_win32_processes(install_location: &str) -> Vec<(u32, String)> {
+        let Some(scope) = valid_process_scope(install_location) else {
+            return Vec::new();
+        };
+        let mut cmd = std::process::Command::new(crate::system::system_program(
+            r"WindowsPowerShell\v1.0\powershell.exe",
+        ));
+        cmd.env("AICLEANER_PROC_ROOT", &scope);
+        cmd.args([
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
         "-Command",
         r"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $root = ($env:AICLEANER_PROC_ROOT).TrimEnd('\') + '\'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Output ($_.ProcessId.ToString() + '|' + $_.ExecutablePath) }",
     ]);
-    let Ok(output) = crate::system::probe(&mut cmd, std::time::Duration::from_secs(10)) else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
+        let Ok(output) = crate::system::probe(&mut cmd, std::time::Duration::from_secs(10)) else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (pid, path) = line.split_once('|')?;
+                Some((pid.trim().parse::<u32>().ok()?, path.trim().to_string()))
+            })
+            .collect()
     }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let (pid, path) = line.split_once('|')?;
-            Some((pid.trim().parse::<u32>().ok()?, path.trim().to_string()))
-        })
-        .collect()
-}
 
-pub fn stop_win32_processes(install_location: &str) -> Result<usize, String> {
-    let procs = find_running_win32_processes(install_location);
-    if procs.is_empty() {
-        return Ok(0);
-    }
-    let Some(scope) = valid_process_scope(install_location) else {
-        return Ok(0);
-    };
-    let mut cmd = std::process::Command::new(crate::system::system_program(
-        r"WindowsPowerShell\v1.0\powershell.exe",
-    ));
-    cmd.env("AICLEANER_PROC_ROOT", &scope);
-    cmd.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        r"$ErrorActionPreference = 'SilentlyContinue'; $root = ($env:AICLEANER_PROC_ROOT).TrimEnd('\') + '\'; $list = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) }); foreach ($p in $list) { Stop-Process -Id $p.ProcessId -Force }; for ($i = 0; $i -lt 12; $i++) { Start-Sleep -Milliseconds 250; $left = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) }); if ($left.Count -eq 0) { break } }",
-    ]);
-    let _ = crate::system::probe(&mut cmd, std::time::Duration::from_secs(12))?;
-    let remaining = find_running_win32_processes(install_location);
-    if !remaining.is_empty() {
-        return Err(format!(
-            "仍有 {} 个应用进程未退出，请先手动关闭应用后再试。",
-            remaining.len()
+    fn uninstall_elevated(exe: &std::path::Path, args: &str) -> Result<i32, String> {
+        let mut cmd = std::process::Command::new(crate::system::system_program(
+            r"WindowsPowerShell\v1.0\powershell.exe",
         ));
-    }
-    Ok(procs.len())
-}
-
-fn uninstall_elevated(exe: &std::path::Path, args: &str) -> Result<i32, String> {
-    let mut cmd = std::process::Command::new(crate::system::system_program(
-        r"WindowsPowerShell\v1.0\powershell.exe",
-    ));
-    cmd.env("AICLEANER_UNINSTALL_EXE", exe);
-    cmd.env("AICLEANER_UNINSTALL_ARGS", args);
-    cmd.args([
+        cmd.env("AICLEANER_UNINSTALL_EXE", exe);
+        cmd.env("AICLEANER_UNINSTALL_ARGS", args);
+        cmd.args([
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
         "-Command",
         r"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $ErrorActionPreference = 'Stop'; $exe = $env:AICLEANER_UNINSTALL_EXE; $arg = $env:AICLEANER_UNINSTALL_ARGS; try { $p = if ([string]::IsNullOrWhiteSpace($arg)) { Start-Process -FilePath $exe -Verb RunAs -Wait -PassThru } else { Start-Process -FilePath $exe -ArgumentList $arg -Verb RunAs -Wait -PassThru }; Write-Output ('EXIT:' + $p.ExitCode) } catch { $msg = $_.Exception.Message; if ($msg -match '1223|canceled|cancelled|取消') { Write-Output 'CANCELLED' } else { throw } }",
     ]);
-    let output = crate::system::probe(&mut cmd, std::time::Duration::from_secs(300))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    for line in stdout.lines().rev() {
-        if line.trim() == "CANCELLED" {
-            return Err("卸载已取消。".into());
-        }
-        if let Some(code) = line.trim().strip_prefix("EXIT:") {
-            if let Ok(n) = code.trim().parse::<i32>() {
-                return Ok(n);
+        let output = crate::system::probe(&mut cmd, std::time::Duration::from_secs(300))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines().rev() {
+            if line.trim() == "CANCELLED" {
+                return Err("卸载已取消。".into());
             }
-        }
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if stderr.is_empty() {
-        Err("管理员权限卸载未能正常完成。".into())
-    } else {
-        Err(stderr.chars().take(400).collect())
-    }
-}
-
-fn quiet_args_for_same_exe(
-    branch: RegistryBranch,
-    subkey: &str,
-    expected_exe: &std::path::Path,
-) -> Option<String> {
-    let hive = hive_for(branch);
-    let key = hive
-        .root
-        .open_subkey(format!("{}\\{}", hive.path, subkey))
-        .ok()?;
-    let quiet = string_val(&key, "QuietUninstallString");
-    if quiet.is_empty() {
-        return None;
-    }
-    let expanded = expand(&quiet);
-    let (quiet_exe, quiet_args) = exe_command(&expanded).ok()?;
-    if quiet_exe
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&expected_exe.to_string_lossy())
-        && !quiet_args.is_empty()
-    {
-        Some(quiet_args.to_string())
-    } else {
-        None
-    }
-}
-
-pub fn uninstall_win32(app: &AppEntry) -> Result<i32, String> {
-    uninstall_win32_inner(app, false)
-}
-
-fn uninstall_win32_inner(app: &AppEntry, prefer_quiet: bool) -> Result<i32, String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    let Install::Win32 {
-        branch,
-        subkey,
-        msi,
-    } = &app.install
-    else {
-        return Err("安装来源已变化。".into());
-    };
-    let mut elevated_target: Option<(std::path::PathBuf, String)> = None;
-    let mut command = if *msi {
-        if msi_scope(subkey, *branch, &app.name, &app.publisher) != Some(app.install_type.as_str())
-            || app.uninstall_string != format!("msiexec.exe /x {subkey}")
-        {
-            return Err("Windows Installer 信息已变化，请刷新后重新确认。".into());
-        }
-        let mut cmd = Command::new(crate::system::system_program("msiexec.exe"));
-        cmd.args(["/x", subkey]);
-        cmd
-    } else {
-        let expanded = expand(&app.uninstall_string);
-        let (exe, default_args) = exe_command(&expanded)?;
-        let effective_args = if prefer_quiet {
-            quiet_args_for_same_exe(*branch, subkey, &exe)
-                .unwrap_or_else(|| default_args.to_string())
-        } else {
-            default_args.to_string()
-        };
-        let root = exe.ancestors().last().ok_or("无法确认卸载程序位置。")?;
-        use std::os::windows::ffi::OsStrExt;
-        let drive: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
-        if !matches!(
-            unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(drive.as_ptr()) },
-            2 | 3 | 6
-        ) || !exe.is_file()
-        {
-            return Err("找不到本机卸载程序，请从 Windows 设置核对。".into());
-        }
-        elevated_target = Some((exe.clone(), effective_args.clone()));
-        let mut cmd = Command::new(exe);
-        cmd.raw_arg(&effective_args);
-        cmd
-    };
-    match command.status() {
-        Ok(status) => Ok(status.code().unwrap_or(-1)),
-        Err(e) => match e.raw_os_error() {
-            Some(1223) => Err("卸载已取消。".into()),
-            Some(740) => {
-                if let Some((exe, args)) = elevated_target {
-                    uninstall_elevated(&exe, &args)
-                } else {
-                    Err("此卸载程序需要管理员权限。请从 Windows 设置卸载。".into())
+            if let Some(code) = line.trim().strip_prefix("EXIT:") {
+                if let Ok(n) = code.trim().parse::<i32>() {
+                    return Ok(n);
                 }
             }
-            _ => Err(e.to_string()),
-        },
-    }
-}
-
-pub fn uninstall_windows_app(app: &AppEntry) -> Result<(), String> {
-    match &app.install {
-        Install::Win32 { .. } => {
-            let code = uninstall_win32_inner(app, true)?;
-            if !confirm_win32_removal(app) {
-                return Err(format!(
-                    "卸载程序已退出 (code={code})，但仍检测到应用注册表项存在，已停止后续清理。"
-                ));
-            }
-            Ok(())
         }
-        Install::Npm {
-            node,
-            cli,
-            prefix,
-            package,
-        } => crate::npm::uninstall(node, cli, prefix, package).map(|_| ()),
-        Install::Managed { .. } => crate::cli::managers::remove(app),
-        Install::Msix { full_name, family } => crate::msix::uninstall(full_name, family),
-        _ => Err(format!("暂不支持通过 CLI 卸载该来源：{}", app.install_type)),
-    }
-}
-
-pub fn expand(value: &str) -> String {
-    let mut result = String::new();
-    for (i, part) in value.trim().split('%').enumerate() {
-        if i % 2 == 0 {
-            result.push_str(part);
-        } else if let Ok(val) = std::env::var(part) {
-            result.push_str(&val);
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.is_empty() {
+            Err("管理员权限卸载未能正常完成。".into())
         } else {
-            result.push('%');
-            result.push_str(part);
-            result.push('%');
-        }
-    }
-    result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn win32_requires_a_local_executable_and_an_unambiguous_command() {
-        for invalid in [
-            r"msiexec.exe /x {code}",
-            r"C:\Windows\System32\msiexec.exe /x {code}",
-            r"\\server\share\remove.exe",
-            r"\\?\C:\dir\remove.exe",
-            r"C:remove.exe",
-            r"C:\Temp\..\a.exe",
-            r"C:\a.txt:remove.exe",
-            r"C:\Windows\System32\cmd.exe /c exit",
-            "\"C:\\dir\\remove.exe\"other",
-            "C:\\dir\\remove.exe\nwhich",
-        ] {
-            assert!(exe_command(invalid).is_err());
-        }
-        for command in [
-            r#""C:\Program Files\软件\卸载.exe" /test"#,
-            r"C:\Program Files\软件\卸载.exe /test",
-        ] {
-            let (bin, args) = exe_command(command).unwrap();
-            assert_eq!(bin, std::path::Path::new(r"C:\Program Files\软件\卸载.exe"));
-            assert_eq!(args, "/test");
+            Err(stderr.chars().take(400).collect())
         }
     }
 
-    #[test]
-    fn msi_requires_the_complete_product_code() {
-        assert!(product_code("{12345678-ABCD-ABCD-ABCD-1234567890ab}"));
-        for bad in [
-            "{12345678-ABCD-ABCD-ABCD-1234567890az}",
-            "{1234-5678ABCD-ABCD-ABCD-1234567890ab}",
-            "{------------------------------------}",
-            "{12345678-ABCD-ABCD-ABCD-1234567890ab} /q",
-            "12345678-ABCD-ABCD-ABCD-1234567890ab",
-        ] {
-            assert!(!product_code(bad));
+    fn uninstall_win32(app: &AppEntry) -> Result<i32, String> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        let Install::Win32 {
+            branch,
+            subkey,
+            msi,
+        } = &app.install
+        else {
+            return Err("安装来源已变化。".into());
+        };
+        let mut elevated_target: Option<(std::path::PathBuf, String)> = None;
+        let mut command = if *msi {
+            if msi_scope(subkey, *branch, &app.name, &app.publisher)
+                != Some(app.install_type.as_str())
+                || app.uninstall_string != format!("msiexec.exe /x {subkey}")
+            {
+                return Err("Windows Installer 信息已变化，请刷新后重新确认。".into());
+            }
+            let mut cmd = Command::new(crate::system::system_program("msiexec.exe"));
+            cmd.args(["/x", subkey]);
+            cmd
+        } else {
+            let expanded = expand(&app.uninstall_string);
+            let (exe, default_args) = exe_command(&expanded)?;
+            // Use exactly the command bound into the inventory token.
+            let effective_args = default_args.to_string();
+            let root = exe.ancestors().last().ok_or("无法确认卸载程序位置。")?;
+            use std::os::windows::ffi::OsStrExt;
+            let drive: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+            if !matches!(
+                unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(drive.as_ptr()) },
+                2 | 3 | 6
+            ) || !exe.is_file()
+            {
+                return Err("找不到本机卸载程序，请从 Windows 设置核对。".into());
+            }
+            elevated_target = Some((exe.clone(), effective_args.clone()));
+            let mut cmd = Command::new(exe);
+            cmd.raw_arg(&effective_args);
+            cmd
+        };
+        match command.status() {
+            Ok(status) => Ok(status.code().unwrap_or(-1)),
+            Err(e) => match e.raw_os_error() {
+                Some(1223) => Err("卸载已取消。".into()),
+                Some(740) => {
+                    if let Some((exe, args)) = elevated_target {
+                        uninstall_elevated(&exe, &args)
+                    } else {
+                        Err("此卸载程序需要管理员权限。请从 Windows 设置卸载。".into())
+                    }
+                }
+                _ => Err(e.to_string()),
+            },
         }
     }
 
-    #[test]
-    fn removal_waits_for_a_child_but_never_guesses_on_timeout_or_read_error() {
-        use std::io::{Error, ErrorKind};
-        let mut retries = 0;
-        assert!(wait_for_absence(|| Ok(true), || panic!("unexpected wait")));
-        let mut delayed = (0..=24).map(|n| Ok(n == 24));
-        assert!(wait_for_absence(
-            || delayed.next().unwrap(),
-            || retries += 1
-        ));
-        assert_eq!(retries, 24);
-        retries = 0;
-        assert!(!wait_for_absence(|| Ok(false), || retries += 1));
-        assert_eq!(retries, 32);
-        assert!(!wait_for_absence(
-            || Err(Error::from(ErrorKind::PermissionDenied)),
-            || panic!("read error must stop polling")
-        ));
+    pub fn uninstall_windows_app(app: &AppEntry) -> Result<(), String> {
+        match &app.install {
+            Install::Win32 { .. } => {
+                crate::workflow::check_uninstall_status(uninstall_win32(app)?)?;
+                if !confirm_win32_removal(app) {
+                    return Err(
+                        "尚未确认卸载完成。请等待卸载窗口关闭后刷新列表，核对安装状态。".into(),
+                    );
+                }
+                Ok(())
+            }
+            Install::Npm {
+                node,
+                cli,
+                prefix,
+                package,
+            } => crate::npm::uninstall(node, cli, prefix, package).map(|_| ()),
+            Install::Managed { .. } => crate::cli::managers::remove(app),
+            Install::Msix { full_name, family } => crate::msix::uninstall(full_name, family),
+            _ => Err(format!("暂不支持卸载该来源：{}", app.install_type)),
+        }
     }
 
-    #[test]
-    fn process_scope_rejects_shallow_or_invalid_roots() {
-        for bad in [
-            "",
-            r"C:\",
-            r"C:\Program Files",
-            r"\\server\share\Croli",
-            r"C:\Program Files\..\Croli",
-            "C:\\Program Files\\Croli\n",
-            "C:\\Program Files\\Croli\nfoo",
-        ] {
-            assert!(valid_process_scope(bad).is_none(), "should reject {bad:?}");
+    pub fn expand(value: &str) -> String {
+        let mut result = String::new();
+        for (i, part) in value.trim().split('%').enumerate() {
+            if i % 2 == 0 {
+                result.push_str(part);
+            } else if let Ok(val) = std::env::var(part) {
+                result.push_str(&val);
+            } else {
+                result.push('%');
+                result.push_str(part);
+                result.push('%');
+            }
         }
-        assert_eq!(
-            valid_process_scope(r"C:\Program Files\Croli\"),
-            Some(std::path::PathBuf::from(r"C:\Program Files\Croli"))
-        );
+        result
     }
-}
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn win32_requires_a_local_executable_and_an_unambiguous_command() {
+            for invalid in [
+                r"msiexec.exe /x {code}",
+                r"C:\Windows\System32\msiexec.exe /x {code}",
+                r"\\server\share\remove.exe",
+                r"\\?\C:\dir\remove.exe",
+                r"C:remove.exe",
+                r"C:\Temp\..\a.exe",
+                r"C:\a.txt:remove.exe",
+                r"C:\Windows\System32\cmd.exe /c exit",
+                "\"C:\\dir\\remove.exe\"other",
+                "C:\\dir\\remove.exe\nwhich",
+            ] {
+                assert!(exe_command(invalid).is_err());
+            }
+            for command in [
+                r#""C:\Program Files\软件\卸载.exe" /test"#,
+                r"C:\Program Files\软件\卸载.exe /test",
+            ] {
+                let (bin, args) = exe_command(command).unwrap();
+                assert_eq!(bin, std::path::Path::new(r"C:\Program Files\软件\卸载.exe"));
+                assert_eq!(args, "/test");
+            }
+        }
+
+        #[test]
+        fn msi_requires_the_complete_product_code() {
+            assert!(product_code("{12345678-ABCD-ABCD-ABCD-1234567890ab}"));
+            for bad in [
+                "{12345678-ABCD-ABCD-ABCD-1234567890az}",
+                "{1234-5678ABCD-ABCD-ABCD-1234567890ab}",
+                "{------------------------------------}",
+                "{12345678-ABCD-ABCD-ABCD-1234567890ab} /q",
+                "12345678-ABCD-ABCD-ABCD-1234567890ab",
+            ] {
+                assert!(!product_code(bad));
+            }
+        }
+
+        #[test]
+        fn removal_waits_for_a_child_but_never_guesses_on_timeout_or_read_error() {
+            use std::io::{Error, ErrorKind};
+            let mut retries = 0;
+            assert!(wait_for_absence(|| Ok(true), || panic!("unexpected wait")));
+            let mut delayed = (0..=24).map(|n| Ok(n == 24));
+            assert!(wait_for_absence(
+                || delayed.next().unwrap(),
+                || retries += 1
+            ));
+            assert_eq!(retries, 24);
+            retries = 0;
+            assert!(!wait_for_absence(|| Ok(false), || retries += 1));
+            assert_eq!(retries, 32);
+            assert!(!wait_for_absence(
+                || Err(Error::from(ErrorKind::PermissionDenied)),
+                || panic!("read error must stop polling")
+            ));
+        }
+
+        #[test]
+        fn process_scope_rejects_shallow_or_invalid_roots() {
+            for bad in [
+                "",
+                r"C:\",
+                r"C:\Program Files",
+                r"\\server\share\Croli",
+                r"C:\Program Files\..\Croli",
+                "C:\\Program Files\\Croli\n",
+                "C:\\Program Files\\Croli\nfoo",
+            ] {
+                assert!(valid_process_scope(bad).is_none(), "should reject {bad:?}");
+            }
+            assert_eq!(
+                valid_process_scope(r"C:\Program Files\Croli\"),
+                Some(std::path::PathBuf::from(r"C:\Program Files\Croli"))
+            );
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use win_uninstall::{
-    confirm_win32_removal, expand, find_running_win32_processes, stop_win32_processes,
-    uninstall_win32, uninstall_windows_app,
-};
+pub use win_uninstall::{expand, find_running_win32_processes, uninstall_windows_app};

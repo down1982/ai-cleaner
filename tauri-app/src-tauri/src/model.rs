@@ -167,6 +167,29 @@ pub struct Leftover {
     pub sqlite_row_id: Option<String>,
 }
 
+impl Leftover {
+    /// Shared by the Windows preview, dry run and actual cleanup.
+    /// Old single-directory records have no category. Only match exact AI entries.
+    pub fn is_session_for(&self, profile: &str) -> bool {
+        self.category.as_deref() == Some("session")
+            || (cfg!(windows)
+                && self.group == "ai"
+                && matches!(
+                    (profile, self.name_part.as_str()),
+                    ("codex", "sessions" | "archived_sessions" | "history.jsonl")
+                        | ("claude", "projects" | "history.jsonl")
+                ))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn apply_session_default(&mut self, profile: &str) {
+        if self.is_session_for(profile) {
+            self.category = Some("session".into());
+            self.default_selected = false;
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {

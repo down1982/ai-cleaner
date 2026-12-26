@@ -1,15 +1,16 @@
-use ai_cleaner_lib::{
-    audit, clean, config, leftovers, mcp_server, models,
-    model::AppEntry,
-    registry, rules, shared_layer, transfer, workflow,
-};
 #[cfg(target_os = "macos")]
 use ai_cleaner_lib::model::Install;
+use ai_cleaner_lib::{
+    audit, clean, config, leftovers, mcp_server, model::AppEntry, models, registry, rules,
+    shared_layer, transfer, workflow,
+};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn usage() {
+    #[cfg(windows)]
+    eprintln!("Windows 清理残留时默认保留可选会话。需要将这些会话归档后清理时，请显式指定 --remove-sessions。");
     eprintln!(
         "AI Cleaner CLI (macOS / cross-platform)\n\
          用法:\n\
@@ -287,7 +288,11 @@ fn cmd_scan_models(as_json: bool) -> Result<(), String> {
             "  [{:<11}] {:>12} B  {:<8} {} | {}",
             m.provider,
             m.size_bytes,
-            if m.quantization.is_empty() { "-" } else { &m.quantization },
+            if m.quantization.is_empty() {
+                "-"
+            } else {
+                &m.quantization
+            },
             m.name,
             m.detail
         );
@@ -538,7 +543,12 @@ fn cmd_scan_in_app(query: &str, as_json: bool) -> Result<(), String> {
             .unwrap_or_default();
         println!(
             "  [{mark}] {:<18} {} {:>5} 文件 {:>10} B | {}{}{}",
-            cat, tag, item.file_count, item.size, item.owner, src,
+            cat,
+            tag,
+            item.file_count,
+            item.size,
+            item.owner,
+            src,
             match (&item.title, &item.subtitle) {
                 (Some(t), Some(sub)) => format!(" | {t} ({sub}) | {}", item.path),
                 (Some(t), None) => format!(" | {t} | {}", item.path),
@@ -563,7 +573,10 @@ fn cmd_export_sessions(query: &str, out_path: &Path, stop_first: bool) -> Result
             app_path,
         } = &app.install
         {
-            println!("正在停止 {} 的进程与后台 launchd 任务以保证库一致性…", app.name);
+            println!(
+                "正在停止 {} 的进程与后台 launchd 任务以保证库一致性…",
+                app.name
+            );
             ai_cleaner_lib::macos::process::stop_app_ecosystem(bundle_id, app_path)?;
         }
     }
@@ -607,12 +620,21 @@ fn select_cleanup_ids(
     let mut selected = plan.all_group_ids();
     if keep_sessions {
         for item in items {
-            if item.category.as_deref() == Some("session") {
+            if item.is_session_for(&plan.profile) {
                 selected.remove(&item.id);
             }
         }
     }
     selected
+}
+
+fn keep_sessions_for_cleanup(keep: bool, remove: bool) -> Result<bool, String> {
+    if keep && remove {
+        return Err("--keep-sessions 与 --remove-sessions 不能同时使用。".into());
+    }
+    // On Windows, confirming cleanup alone does not opt in to session deletion.
+    // Keep the existing defaults and flag checks on the other platforms.
+    Ok(keep || (cfg!(windows) && !remove))
 }
 
 fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
@@ -638,9 +660,7 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
             _ => return Err(format!("未知或重复的参数：{arg}")),
         }
     }
-    if keep_sessions && remove_sessions {
-        return Err("--keep-sessions 与 --remove-sessions 不能同时使用。".into());
-    }
+    let keep_sessions = keep_sessions_for_cleanup(keep_sessions, remove_sessions)?;
     if queries.is_empty()
         || dry_run == confirm
         || (expected.is_some() && (!confirm || queries.len() != 1))
@@ -671,7 +691,8 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
             if selected.iter().any(|a: &&AppEntry| a.id == app.id) {
                 return Err("同一安装不能重复指定。".into());
             }
-            let source_ok = if matches!(app.install, Install::Managed { .. } | Install::Npm { .. }) {
+            let source_ok = if matches!(app.install, Install::Managed { .. } | Install::Npm { .. })
+            {
                 inv.complete
             } else {
                 inv.checked_source(&app.install)
@@ -729,7 +750,8 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
                             .items
                             .iter()
                             .filter(|i| {
-                                !(keep_sessions && i.category.as_deref() == Some("session"))
+                                let profile = app.data_profile.as_deref().unwrap_or_default();
+                                i.selectable && !(keep_sessions && i.is_session_for(profile))
                             })
                             .collect();
                         let ready = app.can_uninstall && inv.checked_source(&app.install);
@@ -776,15 +798,6 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
                         if !fresh_inv.checked_source(&current.install) || !current.can_uninstall {
                             return Err("安装来源不完整或受保护，未执行卸载。".into());
                         }
-                        if matches!(current.install, Install::Win32 { .. })
-                            && !current.install_location.is_empty()
-                        {
-                            let stopped =
-                                registry::stop_win32_processes(&current.install_location)?;
-                            if !json && stopped > 0 {
-                                println!("0. 已停止运行中的相关进程: {stopped} 个");
-                            }
-                        }
                         if !json {
                             println!(
                                 "1. 正在卸载应用本体: {} ({})",
@@ -830,7 +843,7 @@ fn cmd_uninstall_and_clean(args: &[String]) -> Result<(), String> {
                         let chosen = select_cleanup_ids(&scan_items, &plan, keep_sessions);
                         if chosen.is_empty() {
                             if !json {
-                                println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+                                println!("已保留对话历史，无其他可清理项。");
                             }
                             return Ok(serde_json::json!({
                                 "appId": current.id,
@@ -1132,7 +1145,7 @@ fn cmd_scan_leftovers(profile: &str) -> Result<(), String> {
                 action, item.file_count, item.size, item.owner, item.path
             );
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
@@ -1141,11 +1154,7 @@ fn cmd_scan_leftovers(profile: &str) -> Result<(), String> {
     }
 }
 
-fn cmd_clean_leftovers(
-    profile: &str,
-    confirm: bool,
-    keep_sessions: bool,
-) -> Result<(), String> {
+fn cmd_clean_leftovers(profile: &str, confirm: bool, keep_sessions: bool) -> Result<(), String> {
     if !confirm {
         return Err("清理残留必须显式传入 --confirm 参数。".into());
     }
@@ -1170,7 +1179,7 @@ fn cmd_clean_leftovers(
         };
         let selected = select_cleanup_ids(&scan_items, &plan, keep_sessions);
         if selected.is_empty() {
-            println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+            println!("已保留对话历史，无其他可清理项。");
             return Ok(());
         }
         let control = transfer::Control::default();
@@ -1205,7 +1214,7 @@ fn cmd_clean_leftovers(
         if !result.retained_files.is_empty() {
             return Err("部分残留未清理，请核对上述路径。".into());
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -1223,7 +1232,7 @@ fn cmd_clean_leftovers(
         };
         let selected = select_cleanup_ids(&scan_items, &plan, keep_sessions);
         if selected.is_empty() {
-            println!("已按 --keep-sessions 保留对话历史，无其他可清理项。");
+            println!("已保留对话历史，无其他可清理项。");
             return Ok(());
         }
         let control = transfer::Control::default();
@@ -1288,7 +1297,11 @@ fn cmd_list_backups(as_json: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    println!("AI Cleaner 自有归档目录: {} (共 {} 份)", history.directory.display(), history.total);
+    println!(
+        "AI Cleaner 自有归档目录: {} (共 {} 份)",
+        history.directory.display(),
+        history.total
+    );
     for rec in &history.records {
         if let Some(problem) = &rec.problem {
             println!("  [异常] {} -> {}", rec.name, problem);
@@ -1329,7 +1342,10 @@ fn cmd_restore(
         println!("  恢复方式: 已按 manifest originalPath 原位写回");
     }
     if !report.backups_created.is_empty() {
-        println!("  原位覆盖前自动防误删备份 ({} 份):", report.backups_created.len());
+        println!(
+            "  原位覆盖前自动防误删备份 ({} 份):",
+            report.backups_created.len()
+        );
         for b in &report.backups_created {
             println!("    - {b}");
         }
@@ -1423,7 +1439,8 @@ fn run() -> Result<(), String> {
                 match args[i].as_str() {
                     "--categories" => {
                         i += 1;
-                        categories = Some(args.get(i).ok_or("--categories 需要分类列表。")?.clone());
+                        categories =
+                            Some(args.get(i).ok_or("--categories 需要分类列表。")?.clone());
                     }
                     "--skip-cache-backup" => skip_cache_backup = true,
                     "--confirm" => confirm = true,
@@ -1432,7 +1449,13 @@ fn run() -> Result<(), String> {
                 }
                 i += 1;
             }
-            cmd_clean_in_app(query, categories.as_deref(), skip_cache_backup, confirm, as_json)
+            cmd_clean_in_app(
+                query,
+                categories.as_deref(),
+                skip_cache_backup,
+                confirm,
+                as_json,
+            )
         }
         "scan-leftovers" if args.len() == 2 => cmd_scan_leftovers(&args[1]),
         "clean-leftovers" => {
@@ -1451,9 +1474,7 @@ fn run() -> Result<(), String> {
                     other => return Err(format!("未知或重复的参数：{other}")),
                 }
             }
-            if keep_sessions && remove_sessions {
-                return Err("--keep-sessions 与 --remove-sessions 不能同时使用。".into());
-            }
+            let keep_sessions = keep_sessions_for_cleanup(keep_sessions, remove_sessions)?;
             cmd_clean_leftovers(&args[1], confirm, keep_sessions)
         }
         "export-sessions" => {
@@ -1520,7 +1541,13 @@ fn run() -> Result<(), String> {
                 }
                 i += 1;
             }
-            cmd_restore(&zip_path, out_dir.as_deref(), only_filter.as_deref(), in_place, confirm)
+            cmd_restore(
+                &zip_path,
+                out_dir.as_deref(),
+                only_filter.as_deref(),
+                in_place,
+                confirm,
+            )
         }
         _ => {
             usage();
@@ -1595,6 +1622,18 @@ mod tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
+    fn session_flags_preserve_defaults_and_reject_conflicts() {
+        assert_eq!(
+            keep_sessions_for_cleanup(false, false).unwrap(),
+            cfg!(windows)
+        );
+        assert!(keep_sessions_for_cleanup(true, false).unwrap());
+        assert!(!keep_sessions_for_cleanup(false, true).unwrap());
+        assert!(keep_sessions_for_cleanup(true, true).is_err());
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
     fn keep_sessions_excludes_only_session_category_groups() {
         let dir = std::env::temp_dir().join(format!(
             "ai-cleaner-cli-session-test-{}-{}",
@@ -1653,9 +1692,49 @@ mod tests {
         assert!(keep.contains("item-0"));
         assert!(!keep.contains("item-1"));
 
-        let remove = select_cleanup_ids(&items, &plan, false);
+        #[cfg(windows)]
+        {
+            let default_keep = keep_sessions_for_cleanup(false, false).unwrap();
+            assert_eq!(select_cleanup_ids(&items, &plan, default_keep), keep);
+        }
+
+        let remove = select_cleanup_ids(
+            &items,
+            &plan,
+            keep_sessions_for_cleanup(false, true).unwrap(),
+        );
         assert!(remove.contains("item-0"));
         assert!(remove.contains("item-1"));
+
+        #[cfg(windows)]
+        {
+            // Reuse the two captured IDs to exercise the untagged entries
+            // produced by the single-root Windows preview.
+            let mut legacy_plan = plan;
+            items[1].category = None;
+            for (profile, name) in [
+                ("codex", "sessions"),
+                ("codex", "archived_sessions"),
+                ("codex", "history.jsonl"),
+                ("claude", "projects"),
+                ("claude", "history.jsonl"),
+            ] {
+                legacy_plan.profile = profile.into();
+                items[1].name_part = name.into();
+                assert!(items[1].is_session_for(profile));
+                assert_eq!(select_cleanup_ids(&items, &legacy_plan, true), keep);
+                assert_eq!(select_cleanup_ids(&items, &legacy_plan, false), remove);
+            }
+            for (profile, name) in [
+                ("codex", "config.toml"),
+                ("codex", "projects"),
+                ("claude", "settings.json"),
+                ("croli", "sessions"),
+            ] {
+                items[1].name_part = name.into();
+                assert!(!items[1].is_session_for(profile));
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

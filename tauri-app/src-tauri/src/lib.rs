@@ -1,27 +1,27 @@
 pub mod audit;
 pub mod clean;
-pub mod export_md;
-pub mod mcp_server;
-pub mod models;
-pub mod shared_layer;
 #[cfg(windows)]
 mod cli;
 mod client;
 pub mod config;
+pub mod export_md;
 mod folders;
 pub mod leftovers;
 pub mod lineage;
-pub mod metadata;
 pub mod linux_apps;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod mcp_server;
+pub mod metadata;
 pub mod model;
+pub mod models;
 #[cfg(windows)]
 mod msix;
 mod npm;
 pub mod platform;
 pub mod registry;
 pub mod rules;
+pub mod shared_layer;
 pub mod sqlite_sessions;
 pub mod system;
 #[cfg(test)]
@@ -36,10 +36,10 @@ use model::{
 };
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::io::AsRawFd;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
@@ -401,7 +401,9 @@ fn clean_in_app(
         .map_err(|e| e.to_string())?;
         let all_ids = plan.all_group_ids();
         let archived_res =
-            clean::run_checked(&plan, &all_ids, &mut state.transfer(window.clone()), || Ok(()));
+            clean::run_checked(&plan, &all_ids, &mut state.transfer(window.clone()), || {
+                Ok(())
+            });
         if !archived_res.ok {
             return Ok(archived_res);
         }
@@ -409,7 +411,9 @@ fn clean_in_app(
         final_result.cleaned_files += archived_res.cleaned_files;
         final_result.freed_bytes += archived_res.freed_bytes;
         final_result.links_removed += archived_res.links_removed;
-        final_result.retained_files.extend(archived_res.retained_files);
+        final_result
+            .retained_files
+            .extend(archived_res.retained_files);
         final_result.backup = archived_res.backup;
     }
 
@@ -536,55 +540,22 @@ fn run_uninstall(
     if !app.can_uninstall {
         return Err("此安装实例仅供查看。".into());
     }
+    #[cfg(windows)]
+    let exit_code = {
+        registry::uninstall_windows_app(&app)?;
+        0
+    };
+    #[cfg(not(windows))]
     let exit_code = match &app.install {
-        #[cfg(windows)]
-        Install::Msix { full_name, family } => {
-            msix::uninstall(full_name, family)?;
-            0
-        }
-        #[cfg(windows)]
-        Install::Npm {
-            node,
-            cli,
-            prefix,
-            package,
-        } => {
-            npm::uninstall(node, cli, prefix, package)?;
-            0
-        }
-        #[cfg(windows)]
-        Install::Managed { .. } => {
-            cli::managers::remove(&app)?;
-            0
-        }
-        #[cfg(windows)]
-        Install::Win32 { .. } => registry::uninstall_win32(&app)?,
         #[cfg(target_os = "macos")]
         Install::MacApp { .. } => macos::process::uninstall_mac_app(&app)?,
         _ => return Err("此安装来源仅供查看。".into()),
     };
-    match exit_code {
-        0 => {}
-        1602 | 1223 => return Err("卸载已取消。".into()),
-        1603 => {
-            return Err(
-                "卸载程序报告失败（1603）。请关闭应用并在 Windows 设置中核对，未进入清理。".into(),
-            )
-        }
-        1641 | 3010 => return Err("请按 Windows 提示重启后刷新清单。".into()),
-        code => return Err(format!("卸载程序返回 {code}，请确认卸载状态。")),
-    }
-
-    #[cfg(windows)]
-    let removed = if matches!(app.install, Install::Win32 { .. }) {
-        registry::confirm_win32_removal(&app)
-    } else {
-        let inventory = state.inventory();
-        inventory.checked_source(&app.install)
-            && !inventory.apps.iter().any(|entry| entry.id == app.id)
-    };
     #[cfg(not(windows))]
-    let removed = {
+    workflow::check_uninstall_status(exit_code)?;
+
+    // The platform adapter already verified Win32 removal, including delayed installers.
+    let removed = matches!(app.install, Install::Win32 { .. }) || {
         let inventory = state.inventory();
         inventory.checked_source(&app.install)
             && !inventory.apps.iter().any(|entry| entry.id == app.id)

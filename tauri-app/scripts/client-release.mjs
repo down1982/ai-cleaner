@@ -12,7 +12,13 @@ const configPath=join(root,'src-tauri','updates','production.json');
 const baseUrl='https://down1982.github.io/ai-cleaner-rules/v1/client/windows-x64/stable';
 const route='v1/client/windows-x64/stable';
 const domain=Buffer.from('AI Cleaner desktop Windows x64 v1\0');
-const keydir=join(process.env.LOCALAPPDATA||'','AI-Cleaner-Signing');
+// MSIX can virtualize LocalAppData. Resolve only known, local directories,
+// then require the existing key to match the public key compiled into the app.
+const local=process.env.LOCALAPPDATA||'';
+const standard=join(local,'AI-Cleaner-Signing');
+const packaged=join(local,'Packages','OpenAI.Codex_2p2nqsd0c76g0','LocalCache','Local','AI-Cleaner-Signing');
+const keydir=process.env.AICLEANER_CLIENT_SIGNING_DIR ||
+  (!existsSync(join(standard,'desktop-v1.dpapi')) && existsSync(join(packaged,'desktop-v1.dpapi')) ? packaged : standard);
 const secret=join(keydir,'desktop-v1.dpapi');
 const json=file=>JSON.parse(readFileSync(file,'utf8'));
 const version=json(join(root,'package.json')).version;
@@ -31,7 +37,13 @@ function checkLocalKeys() {
   assert.equal(process.platform,'win32');
   assert.ok(process.env.LOCALAPPDATA && process.env.SystemRoot);
   assert.ok(/^[A-Za-z]:\\/.test(keydir)&&!resolve(keydir).toLowerCase().startsWith(root.toLowerCase()+'\\'));
-  if(existsSync(keydir))assert.ok(!lstatSync(keydir).isSymbolicLink()&&lstatSync(keydir).isDirectory());
+  const absolute=resolve(keydir).toLowerCase();
+  const checkout=dirname(root).toLowerCase();
+  assert.ok(absolute!==checkout&&!absolute.startsWith(checkout+'\\'),'密钥目录必须在仓库之外。');
+  assert.ok(absolute.startsWith(resolve(local).toLowerCase()+'\\'),'只允许本机 LocalAppData 中的签名目录。');
+  for(let path=absolute;path!==dirname(path);path=dirname(path)){
+    if(existsSync(path))assert.ok(!lstatSync(path).isSymbolicLink()&&lstatSync(path).isDirectory(),'签名目录不得包含链接。');
+  }
 }
 
 // DPAPI is bound to the Windows account. Inputs and output use inherited
@@ -81,7 +93,7 @@ function publicKey() {
   assert.notEqual(conf.publicKey,json(join(root,'src-tauri','rules','production.json')).publicKey);
   return createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(conf.publicKey,'hex').toString('base64url')}});
 }
-function signed(payload) {
+function withSigningKey(use) {
   const key=publicKey();
   checkLocalKeys();
   const file=lstatSync(secret);
@@ -90,9 +102,14 @@ function signed(payload) {
   try {
     const privateKey=createPrivateKey({key:bytes,type:'pkcs8',format:'der'});
     if(!createPublicKey(privateKey).equals(key))throw Error('本机密钥不属于当前客户端通道。');
+    return use(privateKey);
+  }finally{bytes.fill(0);}
+}
+function signed(payload) {
+  return withSigningKey(privateKey=>{
     const signature=sign(null,Buffer.concat([domain,Buffer.from(payload)]),privateKey).toString('hex');
     return Buffer.from(JSON.stringify({payload,signature})+'\n');
-  }finally{bytes.fill(0);}
+  });
 }
 
 function check(envelope,zip) {
@@ -151,8 +168,9 @@ async function download(path,limit) {
 }
 async function run(){
   const action=process.argv[2];
-  if(process.argv.length!==3||!['init','prepare','verify','verify-online'].includes(action))throw Error('请指定 init、prepare、verify 或 verify-online。');
+  if(process.argv.length!==3||!['init','check-key','prepare','verify','verify-online'].includes(action))throw Error('请指定 init、check-key、prepare、verify 或 verify-online。');
   if(action==='init')return init();
+  if(action==='check-key')return withSigningKey(()=>console.log('本机更新签名密钥与内置公钥匹配。'));
   if(action==='prepare')prepare();
   const online=action==='verify-online';
   const raw=online?await download('manifest.json',16384):readFileSync(manifestPath);

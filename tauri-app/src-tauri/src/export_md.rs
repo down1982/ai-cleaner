@@ -221,7 +221,10 @@ pub fn render_session_markdown(item: &Leftover, app_name: &str) -> String {
     let exported_at = chrono::Local::now().to_rfc3339();
 
     let messages = if item.action_kind.as_deref() == Some("sqlite_delete") {
-        match (item.sqlite_adapter.as_deref(), item.sqlite_row_id.as_deref()) {
+        match (
+            item.sqlite_adapter.as_deref(),
+            item.sqlite_row_id.as_deref(),
+        ) {
             (Some(adapter), Some(row_id)) => {
                 sqlite_sessions::extract_messages(Path::new(&item.path), adapter, row_id)
             }
@@ -244,7 +247,10 @@ pub fn render_session_markdown(item: &Leftover, app_name: &str) -> String {
     md.push_str(&format!("app: \"{}\"\n", app_name.replace('"', "'")));
     md.push_str(&format!("owner: \"{}\"\n", item.owner.replace('"', "'")));
     md.push_str(&format!("exported_at: \"{exported_at}\"\n"));
-    md.push_str(&format!("source_path: \"{}\"\n", item.path.replace('"', "'")));
+    md.push_str(&format!(
+        "source_path: \"{}\"\n",
+        item.path.replace('"', "'")
+    ));
     if let Some(sub) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
         md.push_str(&format!("summary: \"{}\"\n", sub.replace('"', "'")));
     }
@@ -290,7 +296,10 @@ pub fn export_sessions_markdown(
     let mut index_lines = vec![
         format!("# {app_name} · 会话 Markdown 归档"),
         String::new(),
-        format!("- 导出时间：{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")),
+        format!(
+            "- 导出时间：{}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        ),
         format!("- 会话数量：{} 条", items.len()),
         String::new(),
         "| # | 标题 | 摘要 | 文件 |".to_string(),

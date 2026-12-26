@@ -47,7 +47,10 @@ pub fn load_codex_session_index(codex_root: &Path) -> HashMap<String, (String, S
             .get("updated_at")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        map.insert(id.to_ascii_lowercase(), (name.to_string(), updated.to_string()));
+        map.insert(
+            id.to_ascii_lowercase(),
+            (name.to_string(), updated.to_string()),
+        );
     }
     map
 }
@@ -124,11 +127,9 @@ fn read_head(path: &Path, max: usize) -> Option<String> {
 fn text_of(content: &serde_json::Value) -> Option<String> {
     match content {
         serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Array(parts) => parts.iter().find_map(|p| {
-            p.get("text")
-                .and_then(|t| t.as_str())
-                .map(str::to_string)
-        }),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .find_map(|p| p.get("text").and_then(|t| t.as_str()).map(str::to_string)),
         _ => None,
     }
 }
@@ -228,13 +229,14 @@ pub fn enrich_in_app_items(_profile: Option<&str>, items: &mut [Leftover]) {
                     .as_ref()
                     .and_then(|(_, updated)| month_day(updated))
                     .or_else(|| month_day_from_mtime(&path));
-                let title = indexed
-                    .map(|(name, _)| name)
-                    .or(prompt)
-                    .unwrap_or_else(|| match &uuid {
-                        Some(id) => format!("未命名会话 · {}", &id[..8]),
-                        None => item.name_part.trim_end_matches(".jsonl").to_string(),
-                    });
+                let title =
+                    indexed
+                        .map(|(name, _)| name)
+                        .or(prompt)
+                        .unwrap_or_else(|| match &uuid {
+                            Some(id) => format!("未命名会话 · {}", &id[..8]),
+                            None => item.name_part.trim_end_matches(".jsonl").to_string(),
+                        });
                 let mut sub = date.unwrap_or_default();
                 if let Some(p) = project {
                     if !sub.is_empty() {
@@ -257,7 +259,11 @@ pub fn enrich_in_app_items(_profile: Option<&str>, items: &mut [Leftover]) {
                         sub.push_str(src);
                     }
                 }
-                item.title = Some(if name.is_empty() { item.owner.clone() } else { name });
+                item.title = Some(if name.is_empty() {
+                    item.owner.clone()
+                } else {
+                    name
+                });
                 item.subtitle = Some(sub);
             }
             _ => {
@@ -273,7 +279,8 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("aicleaner-meta-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aicleaner-meta-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -314,7 +321,11 @@ mod tests {
             Some(("docmost".into(), "旧版入口".into()))
         );
         fs::create_dir_all(dir.join("b")).unwrap();
-        fs::write(dir.join("b/package.json"), "{\"name\":\"pkg\",\"description\":\"Hello. More\"}").unwrap();
+        fs::write(
+            dir.join("b/package.json"),
+            "{\"name\":\"pkg\",\"description\":\"Hello. More\"}",
+        )
+        .unwrap();
         assert_eq!(
             parse_skill_frontmatter(&dir.join("b")),
             Some(("pkg".into(), "Hello".into()))

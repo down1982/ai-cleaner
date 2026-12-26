@@ -319,12 +319,7 @@ fn orca_app_support_bucket(name: &str) -> Option<(&'static str, &'static str, &'
     None
 }
 
-fn collect_orca_ecosystem(
-    c: &mut Collector,
-    authorized: bool,
-    backup_only: bool,
-    app_path: &Path,
-) {
+fn collect_orca_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
     let home = home_dir();
     let lib = home.join("Library");
     let app_support = lib.join("Application Support").join("orca");
@@ -365,15 +360,7 @@ fn collect_orca_ecosystem(
                 continue;
             }
             c.push_item(
-                &p,
-                owner,
-                "ai",
-                authorized,
-                true,
-                "delete",
-                category,
-                bucket,
-                None,
+                &p, owner, "ai", authorized, true, "delete", category, bucket, None,
             );
         }
     }
@@ -470,7 +457,11 @@ fn collect_orca_ecosystem(
             "ai",
             authorized && !backup_only,
             true,
-            if backup_only { "delete" } else { "surgical_patch" },
+            if backup_only {
+                "delete"
+            } else {
+                "surgical_patch"
+            },
             "injected_hook",
             "injected/config-backups/codex",
             (!backup_only).then_some("codex_hooks_orca"),
@@ -488,7 +479,11 @@ fn collect_orca_ecosystem(
             "ai",
             authorized && !backup_only,
             true,
-            if backup_only { "delete" } else { "surgical_patch" },
+            if backup_only {
+                "delete"
+            } else {
+                "surgical_patch"
+            },
             "injected_hook",
             "injected/config-backups/antigravity",
             (!backup_only).then_some("antigravity_hooks_orca"),
@@ -509,7 +504,11 @@ fn collect_orca_ecosystem(
                 "ai",
                 authorized && !backup_only,
                 true,
-                if backup_only { "delete" } else { "surgical_patch" },
+                if backup_only {
+                    "delete"
+                } else {
+                    "surgical_patch"
+                },
                 "injected_hook",
                 "injected/config-backups/claude",
                 (!backup_only).then_some("claude_hooks_orca"),
@@ -528,7 +527,11 @@ fn collect_orca_ecosystem(
             "ai",
             authorized && !backup_only,
             true,
-            if backup_only { "delete" } else { "surgical_patch" },
+            if backup_only {
+                "delete"
+            } else {
+                "surgical_patch"
+            },
             "injected_hook",
             "injected/config-backups/codex",
             (!backup_only).then_some("codex_config_orca_bots"),
@@ -570,24 +573,47 @@ fn collect_orca_ecosystem(
         }
 
         for (path, owner, cat, bucket) in [
-            (lib.join("Caches").join("orca-updater"), "更新器缓存", "cache", "caches"),
-            (lib.join("Caches").join("com.stablyai.orca"), "应用缓存", "cache", "caches"),
-            (lib.join("Caches").join("com.stablyai.orca.ShipIt"), "ShipIt 更新缓存", "cache", "caches"),
-            (lib.join("HTTPStorages").join("com.stablyai.orca"), "HTTP 存储", "app_data", "http-storages"),
-            (lib.join("Preferences").join("com.stablyai.orca.plist"), "偏好设置", "config", "preferences"),
-            (lib.join("Saved Application State").join("com.stablyai.orca.savedState"), "窗口状态", "cache", "saved-state"),
+            (
+                lib.join("Caches").join("orca-updater"),
+                "更新器缓存",
+                "cache",
+                "caches",
+            ),
+            (
+                lib.join("Caches").join("com.stablyai.orca"),
+                "应用缓存",
+                "cache",
+                "caches",
+            ),
+            (
+                lib.join("Caches").join("com.stablyai.orca.ShipIt"),
+                "ShipIt 更新缓存",
+                "cache",
+                "caches",
+            ),
+            (
+                lib.join("HTTPStorages").join("com.stablyai.orca"),
+                "HTTP 存储",
+                "app_data",
+                "http-storages",
+            ),
+            (
+                lib.join("Preferences").join("com.stablyai.orca.plist"),
+                "偏好设置",
+                "config",
+                "preferences",
+            ),
+            (
+                lib.join("Saved Application State")
+                    .join("com.stablyai.orca.savedState"),
+                "窗口状态",
+                "cache",
+                "saved-state",
+            ),
             (lib.join("Logs").join("orca"), "应用日志", "cache", "logs"),
         ] {
             c.push_item(
-                &path,
-                owner,
-                "desktop",
-                authorized,
-                true,
-                "delete",
-                cat,
-                bucket,
-                None,
+                &path, owner, "desktop", authorized, true, "delete", cat, bucket, None,
             );
         }
         if let Ok(entries) = fs::read_dir(lib.join("Preferences").join("ByHost")) {
@@ -656,7 +682,10 @@ fn push_matching_launch_agents(c: &mut Collector, lib: &Path, prefixes: &[&str],
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if prefixes.iter().any(|p| name.contains(&p.to_ascii_lowercase())) {
+        if prefixes
+            .iter()
+            .any(|p| name.contains(&p.to_ascii_lowercase()))
+        {
             c.push_item(
                 &entry.path(),
                 "LaunchAgent 配置",
@@ -707,7 +736,12 @@ fn push_entries_except(
     }
 }
 
-fn collect_codex_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_codex_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let dot_codex = home.join(".codex");
@@ -732,7 +766,11 @@ fn collect_codex_ecosystem(c: &mut Collector, authorized: bool, backup_only: boo
             None,
         );
     }
-    push_protected_if_exists(&mut *c, &dot_codex.join("auth.json"), "受保护凭据文件（auth.json）");
+    push_protected_if_exists(
+        &mut *c,
+        &dot_codex.join("auth.json"),
+        "受保护凭据文件（auth.json）",
+    );
     push_protected_if_exists(
         &mut *c,
         &home.join(".agents").join("skills"),
@@ -791,7 +829,12 @@ fn collect_codex_ecosystem(c: &mut Collector, authorized: bool, backup_only: boo
     }
 }
 
-fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_claude_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let dot_claude = home.join(".claude");
@@ -826,7 +869,11 @@ fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bo
         "sessions/claude",
         None,
     );
-    push_protected_if_exists(c, &dot_claude.join(".credentials.json"), "受保护认证凭据（.credentials.json）");
+    push_protected_if_exists(
+        c,
+        &dot_claude.join(".credentials.json"),
+        "受保护认证凭据（.credentials.json）",
+    );
     push_protected_if_exists(
         c,
         &home.join(".agents").join("skills"),
@@ -864,7 +911,12 @@ fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bo
         );
         collect_generic_macos(
             c,
-            &synthetic_entry("com.anthropic.claudefordesktop", "Claude", app_path, "claude"),
+            &synthetic_entry(
+                "com.anthropic.claudefordesktop",
+                "Claude",
+                app_path,
+                "claude",
+            ),
             "com.anthropic.claudefordesktop",
             app_path,
             authorized,
@@ -885,21 +937,51 @@ fn collect_claude_ecosystem(c: &mut Collector, authorized: bool, backup_only: bo
     }
 }
 
-fn collect_cursor_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_cursor_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let app_support = lib.join("Application Support").join("Cursor");
     let dot_cursor = home.join(".cursor");
 
     for (path, owner) in [
-        (app_support.join("User").join("globalStorage").join("state.vscdb"), "Cursor 全局会话状态库"),
-        (app_support.join("User").join("globalStorage").join("state.vscdb.backup"), "Cursor 状态备份"),
-        (app_support.join("User").join("workspaceStorage"), "Cursor 工作区会话"),
+        (
+            app_support
+                .join("User")
+                .join("globalStorage")
+                .join("state.vscdb"),
+            "Cursor 全局会话状态库",
+        ),
+        (
+            app_support
+                .join("User")
+                .join("globalStorage")
+                .join("state.vscdb.backup"),
+            "Cursor 状态备份",
+        ),
+        (
+            app_support.join("User").join("workspaceStorage"),
+            "Cursor 工作区会话",
+        ),
         (dot_cursor.join("chats"), "Cursor 对话记录"),
         (dot_cursor.join("projects"), "Cursor 项目记忆"),
         (dot_cursor.join("mcp.json"), "Cursor MCP 配置"),
     ] {
-        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/cursor", None);
+        c.push_item(
+            &path,
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/cursor",
+            None,
+        );
     }
     push_protected_if_exists(
         c,
@@ -919,7 +1001,12 @@ fn collect_cursor_ecosystem(c: &mut Collector, authorized: bool, backup_only: bo
         );
         collect_generic_macos(
             c,
-            &synthetic_entry("com.todesktop.230313mzl4w4u92", "Cursor", app_path, "cursor"),
+            &synthetic_entry(
+                "com.todesktop.230313mzl4w4u92",
+                "Cursor",
+                app_path,
+                "cursor",
+            ),
             "com.todesktop.230313mzl4w4u92",
             app_path,
             authorized,
@@ -928,20 +1015,47 @@ fn collect_cursor_ecosystem(c: &mut Collector, authorized: bool, backup_only: bo
     }
 }
 
-fn collect_windsurf_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_windsurf_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let app_support = lib.join("Application Support").join("Windsurf");
     let dot_codeium_windsurf = home.join(".codeium").join("windsurf");
 
     for (path, owner) in [
-        (dot_codeium_windsurf.join("cascade"), "Windsurf Cascade 会话"),
+        (
+            dot_codeium_windsurf.join("cascade"),
+            "Windsurf Cascade 会话",
+        ),
         (dot_codeium_windsurf.join("memories"), "Windsurf 记忆目录"),
-        (dot_codeium_windsurf.join("mcp_config.json"), "Windsurf MCP 配置"),
-        (app_support.join("User").join("workspaceStorage"), "Windsurf 工作区存储"),
-        (app_support.join("User").join("globalStorage"), "Windsurf 全局存储"),
+        (
+            dot_codeium_windsurf.join("mcp_config.json"),
+            "Windsurf MCP 配置",
+        ),
+        (
+            app_support.join("User").join("workspaceStorage"),
+            "Windsurf 工作区存储",
+        ),
+        (
+            app_support.join("User").join("globalStorage"),
+            "Windsurf 全局存储",
+        ),
     ] {
-        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/windsurf", None);
+        c.push_item(
+            &path,
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/windsurf",
+            None,
+        );
     }
     // Never delete parent ~/.codeium because other IDEs may host Codeium extensions there.
     if home.join(".codeium").is_dir() {
@@ -984,7 +1098,12 @@ fn collect_windsurf_ecosystem(c: &mut Collector, authorized: bool, backup_only: 
     }
 }
 
-fn collect_openclaw_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_openclaw_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let dot_claw = home.join(".openclaw");
@@ -1035,7 +1154,12 @@ fn collect_openclaw_ecosystem(c: &mut Collector, authorized: bool, backup_only: 
     }
 }
 
-fn collect_opencode_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_opencode_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let share_dir = home.join(".local").join("share").join("opencode");
 
@@ -1099,7 +1223,12 @@ fn collect_opencode_ecosystem(c: &mut Collector, authorized: bool, backup_only: 
     }
 }
 
-fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_only: bool, app_path: &Path) {
+fn collect_antigravity_ecosystem(
+    c: &mut Collector,
+    authorized: bool,
+    backup_only: bool,
+    app_path: &Path,
+) {
     let home = home_dir();
     let lib = home.join("Library");
     let agy_dir = home.join(".gemini").join("antigravity");
@@ -1109,10 +1238,26 @@ fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_onl
         (agy_dir.join("brain"), "Antigravity Brain 产物"),
         (agy_dir.join("conversations"), "Antigravity 会话记录"),
         (agy_dir.join("knowledge"), "Antigravity 知识记忆"),
-        (app_support.join("User").join("workspaceStorage"), "Antigravity 工作区存储"),
-        (app_support.join("User").join("globalStorage"), "Antigravity 全局存储"),
+        (
+            app_support.join("User").join("workspaceStorage"),
+            "Antigravity 工作区存储",
+        ),
+        (
+            app_support.join("User").join("globalStorage"),
+            "Antigravity 全局存储",
+        ),
     ] {
-        c.push_item(&path, owner, "ai", authorized, true, "delete", "session", "sessions/antigravity", None);
+        c.push_item(
+            &path,
+            owner,
+            "ai",
+            authorized,
+            true,
+            "delete",
+            "session",
+            "sessions/antigravity",
+            None,
+        );
     }
 
     push_protected_if_exists(
@@ -1138,7 +1283,12 @@ fn collect_antigravity_ecosystem(c: &mut Collector, authorized: bool, backup_onl
         );
         collect_generic_macos(
             c,
-            &synthetic_entry("com.google.antigravity", "Antigravity", app_path, "antigravity"),
+            &synthetic_entry(
+                "com.google.antigravity",
+                "Antigravity",
+                app_path,
+                "antigravity",
+            ),
             "com.google.antigravity",
             app_path,
             authorized,
@@ -1203,26 +1353,93 @@ fn collect_generic_macos(
         .map(|c| c.to_ascii_lowercase())
         .collect();
     let mut candidates: Vec<(PathBuf, &str, &str, &str)> = vec![
-        (lib.join("Caches").join(bundle_id), "应用缓存", "cache", "caches"),
-        (lib.join("Caches").join(format!("{bundle_id}.ShipIt")), "更新缓存", "cache", "caches"),
-        (lib.join("HTTPStorages").join(bundle_id), "HTTP 存储", "app_data", "http-storages"),
-        (lib.join("Preferences").join(format!("{bundle_id}.plist")), "偏好设置", "config", "preferences"),
-        (lib.join("Saved Application State").join(format!("{bundle_id}.savedState")), "窗口状态", "cache", "saved-state"),
-        (lib.join("WebKit").join(bundle_id), "WebKit 数据", "cache", "webkit"),
-        (lib.join("Containers").join(bundle_id), "沙盒容器", "app_data", "containers"),
-        (lib.join("Application Support").join(bundle_id), "应用数据", "app_data", "app-support"),
-        (lib.join("Logs").join(bundle_id), "应用日志", "cache", "logs"),
+        (
+            lib.join("Caches").join(bundle_id),
+            "应用缓存",
+            "cache",
+            "caches",
+        ),
+        (
+            lib.join("Caches").join(format!("{bundle_id}.ShipIt")),
+            "更新缓存",
+            "cache",
+            "caches",
+        ),
+        (
+            lib.join("HTTPStorages").join(bundle_id),
+            "HTTP 存储",
+            "app_data",
+            "http-storages",
+        ),
+        (
+            lib.join("Preferences").join(format!("{bundle_id}.plist")),
+            "偏好设置",
+            "config",
+            "preferences",
+        ),
+        (
+            lib.join("Saved Application State")
+                .join(format!("{bundle_id}.savedState")),
+            "窗口状态",
+            "cache",
+            "saved-state",
+        ),
+        (
+            lib.join("WebKit").join(bundle_id),
+            "WebKit 数据",
+            "cache",
+            "webkit",
+        ),
+        (
+            lib.join("Containers").join(bundle_id),
+            "沙盒容器",
+            "app_data",
+            "containers",
+        ),
+        (
+            lib.join("Application Support").join(bundle_id),
+            "应用数据",
+            "app_data",
+            "app-support",
+        ),
+        (
+            lib.join("Logs").join(bundle_id),
+            "应用日志",
+            "cache",
+            "logs",
+        ),
     ];
     if !slug.is_empty() && !slug.contains(['/', '\\', '.']) {
-        candidates.push((lib.join("Application Support").join(&slug), "应用数据", "app_data", "app-support"));
-        candidates.push((lib.join("Caches").join(&slug), "应用缓存", "cache", "caches"));
+        candidates.push((
+            lib.join("Application Support").join(&slug),
+            "应用数据",
+            "app_data",
+            "app-support",
+        ));
+        candidates.push((
+            lib.join("Caches").join(&slug),
+            "应用缓存",
+            "cache",
+            "caches",
+        ));
         candidates.push((lib.join("Logs").join(&slug), "应用日志", "cache", "logs"));
     }
     if compact.len() >= 5 {
-        candidates.push((home.join(format!(".{compact}")), "应用主目录", "app_data", "dot-app"));
-        candidates.push((lib.join("Application Support").join(&compact), "应用数据", "app_data", "app-support"));
         candidates.push((
-            lib.join("Application Support").join(format!("{compact}-desktop")),
+            home.join(format!(".{compact}")),
+            "应用主目录",
+            "app_data",
+            "dot-app",
+        ));
+        candidates.push((
+            lib.join("Application Support").join(&compact),
+            "应用数据",
+            "app_data",
+            "app-support",
+        ));
+        candidates.push((
+            lib.join("Application Support")
+                .join(format!("{compact}-desktop")),
             "桌面端数据",
             "app_data",
             "app-support",
@@ -1307,7 +1524,9 @@ fn collect_generic_macos(
         if let Some(reason) = keep_reason(&path) {
             push_protected_if_exists(c, &path, reason);
         } else {
-            c.push_item(&path, owner, "desktop", authorized, true, "delete", cat, bucket, None);
+            c.push_item(
+                &path, owner, "desktop", authorized, true, "delete", cat, bucket, None,
+            );
         }
     }
     if let Ok(entries) = fs::read_dir(lib.join("LaunchAgents")) {
@@ -1482,22 +1701,50 @@ fn push_electron_caches(
             ("Crashpad", "崩溃日志"),
             ("logs", "应用日志"),
         ] {
-            c.push_in_app(&dir.join(sub), owner, "cache", "caches/app-support", true, true);
+            c.push_in_app(
+                &dir.join(sub),
+                owner,
+                "cache",
+                "caches/app-support",
+                true,
+                true,
+            );
         }
     }
     if let Some(bid) = bundle_id {
         for (path, owner) in [
             (lib.join("Caches").join(bid), "系统缓存"),
-            (lib.join("Caches").join(format!("{bid}.ShipIt")), "自动更新缓存"),
-            (lib.join("Saved Application State").join(format!("{bid}.savedState")), "窗口状态"),
+            (
+                lib.join("Caches").join(format!("{bid}.ShipIt")),
+                "自动更新缓存",
+            ),
+            (
+                lib.join("Saved Application State")
+                    .join(format!("{bid}.savedState")),
+                "窗口状态",
+            ),
             (lib.join("Logs").join(bid), "系统日志"),
         ] {
             c.push_in_app(&path, owner, "cache", "caches/bundle", true, true);
         }
     }
     if !app_name.is_empty() && !app_name.contains(['/', '\\', '.']) {
-        c.push_in_app(&lib.join("Caches").join(app_name), "应用缓存", "cache", "caches/name", true, true);
-        c.push_in_app(&lib.join("Logs").join(app_name), "应用日志", "cache", "caches/logs", true, true);
+        c.push_in_app(
+            &lib.join("Caches").join(app_name),
+            "应用缓存",
+            "cache",
+            "caches/name",
+            true,
+            true,
+        );
+        c.push_in_app(
+            &lib.join("Logs").join(app_name),
+            "应用日志",
+            "cache",
+            "caches/logs",
+            true,
+            true,
+        );
     }
     if compact.len() >= 5 {
         c.push_in_app(
@@ -1536,7 +1783,14 @@ fn push_subdirs_in_app(
         if path.is_dir() && contains_git_repo(&path) {
             push_protected_if_exists(c, &path, "包含 .git 代码仓库（只读保护）");
         } else {
-            c.push_in_app(&path, owner, category, archive_bucket, default_selected, true);
+            c.push_in_app(
+                &path,
+                owner,
+                category,
+                archive_bucket,
+                default_selected,
+                true,
+            );
         }
     }
 }
@@ -1568,9 +1822,9 @@ fn push_recent_session_files(
             if meta.is_dir() {
                 stack.push(p);
             } else if meta.is_file()
-                && p.extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "jsonl" | "ndjson" | "json"))
+                && p.extension().and_then(|s| s.to_str()).is_some_and(|e| {
+                    matches!(e.to_ascii_lowercase().as_str(), "jsonl" | "ndjson" | "json")
+                })
             {
                 let mtime = meta
                     .modified()
@@ -1631,7 +1885,11 @@ fn agy_project_name(workspace_uris: &str) -> Option<String> {
     let start = workspace_uris.find("file://")? + "file://".len();
     let rest = &workspace_uris[start..];
     let end = rest.find(['"', ',', ']']).unwrap_or(rest.len());
-    let name = rest[..end].trim_end_matches('/').rsplit('/').next()?.replace("%20", " ");
+    let name = rest[..end]
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()?
+        .replace("%20", " ");
     (!name.is_empty()).then_some(name)
 }
 
@@ -1649,21 +1907,26 @@ fn agy_conv_files(root: &Path, id: &str) -> Vec<PathBuf> {
     .collect()
 }
 
-fn push_agy_conversation(
-    c: &mut Collector,
-    files: Vec<PathBuf>,
-    title: String,
-    subtitle: String,
-) {
+fn push_agy_conversation(c: &mut Collector, files: Vec<PathBuf>, title: String, subtitle: String) {
     let Some((primary, extra)) = files.split_first() else {
         return;
     };
-    c.push_in_app(primary, "Antigravity 会话", "session", "sessions/antigravity", false, true);
+    c.push_in_app(
+        primary,
+        "Antigravity 会话",
+        "session",
+        "sessions/antigravity",
+        false,
+        true,
+    );
     if let Some(last) = c.items.last_mut() {
         if Path::new(&last.path) == primary.as_path() {
             last.title = Some(title);
             last.subtitle = Some(subtitle);
-            last.extra_paths = extra.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            last.extra_paths = extra
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
         }
     }
 }
@@ -1676,7 +1939,10 @@ fn push_antigravity_conversations(c: &mut Collector, root: &Path) {
     let mut child_ids: BTreeSet<&str> = BTreeSet::new();
     for r in &rows {
         if !r.parent.is_empty() && known.contains(r.parent.as_str()) {
-            children.entry(r.parent.as_str()).or_default().push(r.id.as_str());
+            children
+                .entry(r.parent.as_str())
+                .or_default()
+                .push(r.id.as_str());
             child_ids.insert(r.id.as_str());
         }
     }
@@ -1739,7 +2005,9 @@ fn push_antigravity_conversations(c: &mut Collector, root: &Path) {
     }
     let mut rest: Vec<(std::time::SystemTime, String, Vec<PathBuf>)> = ids
         .into_iter()
-        .filter(|id| !seen.contains(id) && !child_ids.contains(id.as_str()) && !known.contains(id.as_str()))
+        .filter(|id| {
+            !seen.contains(id) && !child_ids.contains(id.as_str()) && !known.contains(id.as_str())
+        })
         .filter_map(|id| {
             let files = agy_conv_files(root, &id);
             let mtime = fs::metadata(files.first()?).ok()?.modified().ok()?;
@@ -1814,7 +2082,14 @@ fn push_launch_agents_for(c: &mut Collector, bundle_id: Option<&str>, tokens: &[
             .split(['.', '-', '_'])
             .any(|seg| tokens.contains(&seg));
         if by_bid || by_tok {
-            c.push_in_app(&path, "LaunchAgent 后台服务", "config", "launch-agents", false, true);
+            c.push_in_app(
+                &path,
+                "LaunchAgent 后台服务",
+                "config",
+                "launch-agents",
+                false,
+                true,
+            );
         }
     }
 }
@@ -1843,18 +2118,51 @@ pub fn scan_in_app(
         _ if bundle_id.as_deref().is_some_and(super::apps::bundle_only) => {}
         Some("codex") => {
             let root = home.join(".codex");
-            push_recent_session_files(&mut c, &root.join("sessions"), "Codex 会话", "sessions/codex", 200);
+            push_recent_session_files(
+                &mut c,
+                &root.join("sessions"),
+                "Codex 会话",
+                "sessions/codex",
+                200,
+            );
             for (rel, owner) in [
                 ("archived_sessions", "已归档会话"),
                 ("computer-use", "Computer Use 录制"),
                 ("generated_images", "生成图片"),
                 ("thread_history_1.sqlite", "会话线程索引库"),
             ] {
-                c.push_in_app(&root.join(rel), owner, "session", "sessions/codex", false, true);
+                c.push_in_app(
+                    &root.join(rel),
+                    owner,
+                    "session",
+                    "sessions/codex",
+                    false,
+                    true,
+                );
             }
-            push_protected_if_exists(&mut c, &root.join("worktrees"), "Codex 工作区 Worktrees（含 .git，只读保护）");
-            push_subdirs_in_app(&mut c, &root.join("skills"), "Codex Skill", "skill", "skills/codex", false, true);
-            push_subdirs_in_app(&mut c, &root.join("plugins"), "Codex 插件", "skill", "plugins/codex", false, true);
+            push_protected_if_exists(
+                &mut c,
+                &root.join("worktrees"),
+                "Codex 工作区 Worktrees（含 .git，只读保护）",
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("skills"),
+                "Codex Skill",
+                "skill",
+                "skills/codex",
+                false,
+                true,
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("plugins"),
+                "Codex 插件",
+                "skill",
+                "plugins/codex",
+                false,
+                true,
+            );
             for (rel, owner) in [
                 ("cache", "Codex 缓存"),
                 (".tmp", "Codex 临时文件"),
@@ -1864,20 +2172,83 @@ pub fn scan_in_app(
             ] {
                 c.push_in_app(&root.join(rel), owner, "cache", "caches/codex", true, true);
             }
-            push_electron_caches(&mut c, Some(&app_support.join("Codex")), bundle_id.as_deref(), &compact, &app.name);
+            push_electron_caches(
+                &mut c,
+                Some(&app_support.join("Codex")),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         Some("antigravity") => {
             let root = home.join(".gemini").join("antigravity");
             let agy_support = app_support.join("Antigravity");
             push_antigravity_conversations(&mut c, &root);
-            c.push_in_app(&root.join("knowledge"), "Antigravity 知识库", "session", "sessions/antigravity", false, true);
-            c.push_in_app(&root.join("conversation_summaries.db"), "会话摘要索引库", "config", "config/antigravity", false, true);
-            c.push_in_app(&agy_support.join("User").join("workspaceStorage"), "工作区存储", "config", "config/antigravity", false, true);
-            c.push_in_app(&root.join("brain").join("tempmediaStorage"), "临时媒体缓存", "cache", "caches/antigravity", true, true);
-            push_subdirs_in_app(&mut c, &home.join(".gemini").join("config").join("plugins"), "Gemini/Agy 插件", "skill", "skills/antigravity", false, true);
-            push_subdirs_in_app(&mut c, &home.join(".gemini").join("config").join("rules"), "用户自定义规则", "config", "config/antigravity", false, true);
-            c.push_in_app(&root.join("cache"), "Antigravity 缓存", "cache", "caches/antigravity", true, true);
-            push_electron_caches(&mut c, Some(&agy_support), bundle_id.as_deref(), &compact, &app.name);
+            c.push_in_app(
+                &root.join("knowledge"),
+                "Antigravity 知识库",
+                "session",
+                "sessions/antigravity",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("conversation_summaries.db"),
+                "会话摘要索引库",
+                "config",
+                "config/antigravity",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &agy_support.join("User").join("workspaceStorage"),
+                "工作区存储",
+                "config",
+                "config/antigravity",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("brain").join("tempmediaStorage"),
+                "临时媒体缓存",
+                "cache",
+                "caches/antigravity",
+                true,
+                true,
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &home.join(".gemini").join("config").join("plugins"),
+                "Gemini/Agy 插件",
+                "skill",
+                "skills/antigravity",
+                false,
+                true,
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &home.join(".gemini").join("config").join("rules"),
+                "用户自定义规则",
+                "config",
+                "config/antigravity",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("cache"),
+                "Antigravity 缓存",
+                "cache",
+                "caches/antigravity",
+                true,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&agy_support),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         Some("hermes") => {
             let root = home.join(".hermes");
@@ -1888,7 +2259,14 @@ pub fn scan_in_app(
                 (".disk_reserve", "磁盘预留占位"),
                 ("hermes-setup", "安装器副本"),
             ] {
-                c.push_in_app(&root.join(rel), owner, "runtime", "runtimes/hermes", false, true);
+                c.push_in_app(
+                    &root.join(rel),
+                    owner,
+                    "runtime",
+                    "runtimes/hermes",
+                    false,
+                    true,
+                );
             }
             for (rel, owner) in [
                 ("cache", "Hermes 缓存"),
@@ -1897,45 +2275,147 @@ pub fn scan_in_app(
             ] {
                 c.push_in_app(&root.join(rel), owner, "cache", "caches/hermes", true, true);
             }
-            push_electron_caches(&mut c, Some(&app_support.join("Hermes")), bundle_id.as_deref(), &compact, &app.name);
-            push_subdirs_in_app(&mut c, &root.join("skills"), "Hermes 技能", "skill", "skills/hermes", false, true);
-            push_subdirs_in_app(&mut c, &root.join("plugins"), "Hermes 插件", "skill", "plugins/hermes", false, true);
+            push_electron_caches(
+                &mut c,
+                Some(&app_support.join("Hermes")),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("skills"),
+                "Hermes 技能",
+                "skill",
+                "skills/hermes",
+                false,
+                true,
+            );
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("plugins"),
+                "Hermes 插件",
+                "skill",
+                "plugins/hermes",
+                false,
+                true,
+            );
             let hermes_db = root.join("state.db");
             let hermes_rows = push_sqlite_sessions(&mut c, &hermes_db, "hermes", "sessions/hermes");
             if hermes_rows == 0 {
-                c.push_in_app(&hermes_db, "Hermes 状态库", "session", "sessions/hermes", false, true);
+                c.push_in_app(
+                    &hermes_db,
+                    "Hermes 状态库",
+                    "session",
+                    "sessions/hermes",
+                    false,
+                    true,
+                );
             } else {
-                c.push_in_app(&hermes_db, "Hermes 完整状态库（整库）", "config", "config/hermes", false, true);
+                c.push_in_app(
+                    &hermes_db,
+                    "Hermes 完整状态库（整库）",
+                    "config",
+                    "config/hermes",
+                    false,
+                    true,
+                );
             }
             for (rel, owner) in [
                 ("kanban.db", "Hermes 看板库"),
                 ("SOUL.md", "Agent 记忆配置"),
             ] {
-                c.push_in_app(&root.join(rel), owner, "session", "sessions/hermes", false, true);
+                c.push_in_app(
+                    &root.join(rel),
+                    owner,
+                    "session",
+                    "sessions/hermes",
+                    false,
+                    true,
+                );
             }
-            c.push_in_app(&root.join("config.yaml"), "Hermes 配置", "config", "config/hermes", false, true);
+            c.push_in_app(
+                &root.join("config.yaml"),
+                "Hermes 配置",
+                "config",
+                "config/hermes",
+                false,
+                true,
+            );
             push_launch_agents_for(&mut c, bundle_id.as_deref(), &["hermes"]);
-            push_protected_if_exists(&mut c, &root.join(".env"), "Hermes 环境凭据（~/.hermes/.env，只读保护）");
+            push_protected_if_exists(
+                &mut c,
+                &root.join(".env"),
+                "Hermes 环境凭据（~/.hermes/.env，只读保护）",
+            );
         }
         Some("openbot") => {
             let support = app_support.join("OpenBot");
-            push_subdirs_in_app(&mut c, &support.join("provider-runtimes"), "OpenBot 私有运行时", "runtime", "runtimes/openbot", false, true);
+            push_subdirs_in_app(
+                &mut c,
+                &support.join("provider-runtimes"),
+                "OpenBot 私有运行时",
+                "runtime",
+                "runtimes/openbot",
+                false,
+                true,
+            );
             let ob_db = support.join("openbot.db");
             let ob_rows = push_sqlite_sessions(&mut c, &ob_db, "openbot", "sessions/openbot");
             if ob_rows == 0 {
-                c.push_in_app(&ob_db, "OpenBot 数据库", "session", "sessions/openbot", false, true);
+                c.push_in_app(
+                    &ob_db,
+                    "OpenBot 数据库",
+                    "session",
+                    "sessions/openbot",
+                    false,
+                    true,
+                );
             } else {
-                c.push_in_app(&ob_db, "OpenBot 完整数据库（整库）", "config", "config/openbot", false, true);
+                c.push_in_app(
+                    &ob_db,
+                    "OpenBot 完整数据库（整库）",
+                    "config",
+                    "config/openbot",
+                    false,
+                    true,
+                );
             }
-            c.push_in_app(&home.join(".openbot"), "OpenBot 用户数据", "session", "sessions/openbot", false, true);
-            push_electron_caches(&mut c, Some(&support), bundle_id.as_deref(), &compact, &app.name);
+            c.push_in_app(
+                &home.join(".openbot"),
+                "OpenBot 用户数据",
+                "session",
+                "sessions/openbot",
+                false,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&support),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
             push_launch_agents_for(&mut c, bundle_id.as_deref(), &["openbot"]);
         }
         Some("kirocrew") => {
             let root = home.join(".kiro");
             let support = app_support.join("kirocrew-desktop");
-            c.push_in_app(&root.join("crew"), "KiroCrew 运行时", "runtime", "runtimes/kirocrew", false, true);
-            push_recent_session_files(&mut c, &root.join("session-index"), "KiroCrew 会话索引", "sessions/kirocrew", 200);
+            c.push_in_app(
+                &root.join("crew"),
+                "KiroCrew 运行时",
+                "runtime",
+                "runtimes/kirocrew",
+                false,
+                true,
+            );
+            push_recent_session_files(
+                &mut c,
+                &root.join("session-index"),
+                "KiroCrew 会话索引",
+                "sessions/kirocrew",
+                200,
+            );
             for (path, owner) in [
                 (root.join("sessions"), "KiroCrew 会话"),
                 (root.join("mates"), "KiroCrew Mates"),
@@ -1943,66 +2423,236 @@ pub fn scan_in_app(
             ] {
                 c.push_in_app(&path, owner, "session", "sessions/kirocrew", false, true);
             }
-            push_subdirs_in_app(&mut c, &root.join("agents"), "KiroCrew Agent 规则", "skill", "skills/kirocrew", false, true);
-            c.push_in_app(&root.join("logs"), "KiroCrew 日志", "cache", "caches/kirocrew", true, true);
-            push_electron_caches(&mut c, Some(&support), bundle_id.as_deref(), &compact, &app.name);
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("agents"),
+                "KiroCrew Agent 规则",
+                "skill",
+                "skills/kirocrew",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("logs"),
+                "KiroCrew 日志",
+                "cache",
+                "caches/kirocrew",
+                true,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&support),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
             push_launch_agents_for(&mut c, bundle_id.as_deref(), &["kirocrew"]);
         }
         Some("openmausbot") => {
             let root = home.join(".openmausbot");
             let support = app_support.join("openmausbot");
-            for (rel, owner) in [("tools", "OpenMausBot 工具"), ("providers", "模型 Provider")] {
-                c.push_in_app(&root.join(rel), owner, "runtime", "runtimes/openmausbot", false, true);
+            for (rel, owner) in [
+                ("tools", "OpenMausBot 工具"),
+                ("providers", "模型 Provider"),
+            ] {
+                c.push_in_app(
+                    &root.join(rel),
+                    owner,
+                    "runtime",
+                    "runtimes/openmausbot",
+                    false,
+                    true,
+                );
             }
-            push_subdirs_in_app(&mut c, &root.join("bots"), "Bot 实例与记忆", "session", "sessions/openmausbot", false, true);
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("bots"),
+                "Bot 实例与记忆",
+                "session",
+                "sessions/openmausbot",
+                false,
+                true,
+            );
             let maus_db = root.join("messages.db");
-            let maus_rows = push_sqlite_sessions(&mut c, &maus_db, "openmausbot", "sessions/openmausbot");
+            let maus_rows =
+                push_sqlite_sessions(&mut c, &maus_db, "openmausbot", "sessions/openmausbot");
             if maus_rows == 0 {
-                c.push_in_app(&maus_db, "消息数据库", "session", "sessions/openmausbot", false, true);
+                c.push_in_app(
+                    &maus_db,
+                    "消息数据库",
+                    "session",
+                    "sessions/openmausbot",
+                    false,
+                    true,
+                );
             } else {
-                c.push_in_app(&maus_db, "OpenMausBot 完整消息库（整库）", "config", "config/openmausbot", false, true);
+                c.push_in_app(
+                    &maus_db,
+                    "OpenMausBot 完整消息库（整库）",
+                    "config",
+                    "config/openmausbot",
+                    false,
+                    true,
+                );
             }
             for (rel, owner) in [
                 ("memory-journal", "记忆日志"),
                 ("attachments", "会话附件"),
                 ("task-workspaces", "任务工作区"),
             ] {
-                c.push_in_app(&root.join(rel), owner, "session", "sessions/openmausbot", false, true);
+                c.push_in_app(
+                    &root.join(rel),
+                    owner,
+                    "session",
+                    "sessions/openmausbot",
+                    false,
+                    true,
+                );
             }
-            push_electron_caches(&mut c, Some(&support), bundle_id.as_deref(), &compact, &app.name);
+            push_electron_caches(
+                &mut c,
+                Some(&support),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         Some("t3-code") => {
             let root = home.join(".t3");
-            push_subdirs_in_app(&mut c, &root.join("tools"), "T3 Code 私有工具链", "runtime", "runtimes/t3", false, true);
+            push_subdirs_in_app(
+                &mut c,
+                &root.join("tools"),
+                "T3 Code 私有工具链",
+                "runtime",
+                "runtimes/t3",
+                false,
+                true,
+            );
             let t3_db = root.join("userdata").join("statev2.sqlite");
             let t3_rows = push_sqlite_sessions(&mut c, &t3_db, "t3_v2", "sessions/t3");
             if t3_rows == 0 {
-                c.push_in_app(&root.join("userdata"), "T3 用户数据", "session", "sessions/t3", false, true);
+                c.push_in_app(
+                    &root.join("userdata"),
+                    "T3 用户数据",
+                    "session",
+                    "sessions/t3",
+                    false,
+                    true,
+                );
             } else {
-                c.push_in_app(&t3_db, "T3 完整会话库（整库）", "config", "config/t3", false, true);
+                c.push_in_app(
+                    &t3_db,
+                    "T3 完整会话库（整库）",
+                    "config",
+                    "config/t3",
+                    false,
+                    true,
+                );
             }
-            c.push_in_app(&root.join("projects"), "T3 项目记录", "session", "sessions/t3", false, true);
-            c.push_in_app(&root.join("caches"), "T3 缓存", "cache", "caches/t3", true, true);
-            push_electron_caches(&mut c, Some(&app_support.join(&app.name)), bundle_id.as_deref(), &compact, &app.name);
+            c.push_in_app(
+                &root.join("projects"),
+                "T3 项目记录",
+                "session",
+                "sessions/t3",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("caches"),
+                "T3 缓存",
+                "cache",
+                "caches/t3",
+                true,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&app_support.join(&app.name)),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         Some("cc-switch") => {
             let root = home.join(".cc-switch");
-            c.push_in_app(&root.join("backups"), "CC Switch 备份", "session", "sessions/cc-switch", false, true);
-            c.push_in_app(&root.join("cc-switch.db"), "CC Switch 数据库", "session", "sessions/cc-switch", false, true);
-            c.push_in_app(&root.join("settings.json"), "CC Switch 配置", "config", "config/cc-switch", false, true);
-            c.push_in_app(&root.join("logs"), "CC Switch 日志", "cache", "caches/cc-switch", true, true);
-            push_electron_caches(&mut c, Some(&app_support.join("cc-switch")), bundle_id.as_deref(), &compact, &app.name);
+            c.push_in_app(
+                &root.join("backups"),
+                "CC Switch 备份",
+                "session",
+                "sessions/cc-switch",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("cc-switch.db"),
+                "CC Switch 数据库",
+                "session",
+                "sessions/cc-switch",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("settings.json"),
+                "CC Switch 配置",
+                "config",
+                "config/cc-switch",
+                false,
+                true,
+            );
+            c.push_in_app(
+                &root.join("logs"),
+                "CC Switch 日志",
+                "cache",
+                "caches/cc-switch",
+                true,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&app_support.join("cc-switch")),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         Some("claude") => {
-            push_recent_session_files(&mut c, &home.join(".claude").join("projects"), "Claude Code 会话", "sessions/claude", 200);
-            c.push_in_app(&home.join(".claude.json"), "Claude MCP 与项目状态", "session", "sessions/claude", false, true);
+            push_recent_session_files(
+                &mut c,
+                &home.join(".claude").join("projects"),
+                "Claude Code 会话",
+                "sessions/claude",
+                200,
+            );
+            c.push_in_app(
+                &home.join(".claude.json"),
+                "Claude MCP 与项目状态",
+                "session",
+                "sessions/claude",
+                false,
+                true,
+            );
             let claude_support = app_support.join("Claude");
-            c.push_in_app(&claude_support.join("local-agent-mode-sessions"), "Claude 桌面本地会话", "session", "sessions/claude", false, true);
-            push_electron_caches(&mut c, Some(&claude_support), bundle_id.as_deref(), &compact, &app.name);
+            c.push_in_app(
+                &claude_support.join("local-agent-mode-sessions"),
+                "Claude 桌面本地会话",
+                "session",
+                "sessions/claude",
+                false,
+                true,
+            );
+            push_electron_caches(
+                &mut c,
+                Some(&claude_support),
+                bundle_id.as_deref(),
+                &compact,
+                &app.name,
+            );
         }
         _ => {
-            let support_by_name = (!app.name.trim().is_empty() && !app.name.contains(['/', '\\', '.']))
-                .then(|| app_support.join(app.name.trim()));
+            let support_by_name = (!app.name.trim().is_empty()
+                && !app.name.contains(['/', '\\', '.']))
+            .then(|| app_support.join(app.name.trim()));
             let support_by_bid = bundle_id.as_deref().map(|b| app_support.join(b));
             let support_by_compact = (compact.len() >= 5).then(|| app_support.join(&compact));
             for support in [&support_by_name, &support_by_bid, &support_by_compact]
@@ -2016,7 +2666,14 @@ pub fn scan_in_app(
             if compact.len() >= 5 {
                 let dot = home.join(format!(".{compact}"));
                 if dot.is_dir() && !contains_git_repo(&dot) {
-                    c.push_in_app(&dot, "应用主目录数据", "session", "sessions/app", false, true);
+                    c.push_in_app(
+                        &dot,
+                        "应用主目录数据",
+                        "session",
+                        "sessions/app",
+                        false,
+                        true,
+                    );
                 }
             }
             if let Some(bid) = bundle_id.as_deref() {
@@ -2104,8 +2761,18 @@ pub fn synthetic_uninstalled_app(profile: &str) -> Option<AppEntry> {
         return Some(app);
     }
     let (bundle_id, name, app_path, id) = match profile.to_ascii_lowercase().as_str() {
-        "orca" => ("com.stablyai.orca", "Orca", "/Applications/Orca.app", "orca"),
-        "codex" => ("com.openai.codex", "Codex", "/Applications/Codex.app", "codex"),
+        "orca" => (
+            "com.stablyai.orca",
+            "Orca",
+            "/Applications/Orca.app",
+            "orca",
+        ),
+        "codex" => (
+            "com.openai.codex",
+            "Codex",
+            "/Applications/Codex.app",
+            "codex",
+        ),
         "claude" => (
             "com.anthropic.claudefordesktop",
             "Claude",
